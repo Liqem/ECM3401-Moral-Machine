@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+.eggs/
+
+# Envs & IDE
+.env
+.venv/
+.ipynb_checkpoints/
+.vscode/
+
+# Data & models
+data/raw/
+data/interim/
+data/external/
+models/*.joblib
+reports/*.png
+reports/*.pdf
+
+# Streamlit/Cache
+.streamlit/
+
+# OS
+.DS_Store
+Thumbs.db
