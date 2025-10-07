@@ -18,3 +18,4 @@ dependencies:
   - pyarrow=16.1.0
   - pip
   - ipykernel
+  - duckdb=1.0.*
