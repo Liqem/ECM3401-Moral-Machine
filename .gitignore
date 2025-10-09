@@ -18,6 +18,10 @@ data/processed/*.parquet
 data/processed/*.csv
 models/*.joblib
 models/*.npy
+__pycache__/
+.ipynb_checkpoints/
+.streamlit/
+
 
 # caches
 __pycache__/
