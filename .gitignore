@@ -12,13 +12,18 @@ __pycache__/
 .ipynb_checkpoints/
 .vscode/
 
-# Data & models
+# data
 data/raw/
-data/interim/
-data/external/
+data/processed/*.parquet
+data/processed/*.csv
 models/*.joblib
-reports/*.png
-reports/*.pdf
+models/*.npy
+
+# caches
+.streamlit/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
 
 # Streamlit/Cache
 .streamlit/
