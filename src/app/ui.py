@@ -1,41 +1,20 @@
-import streamlit as st, json
-from src.features.validate import validate_features
-from src.features.schema import diff_features
-from src.models.infer import score
+import streamlit as st
+from src.app.llm_parser import parse_dilemma
+from src.app.predict import predict_from_counts
 
-st.title("Human-like Trolley Decision (Descriptive Model)")
+st.header("Trolley Dilemma – Human-like Decision")
 
-st.write("Paste a JSON with the schema `option_stay` and `option_swerve` "
-         "(integers only). Example:")
-st.code('''{
-  "option_stay":   {"children":0,"adults":2,"elderly":0,"humans":2,"animals":0,
-                    "passengers":0,"pedestrians":2,"any_jaywalkers":0,"any_law_abiding":1,
-                    "doctor":0,"executive":0,"homeless":0},
-  "option_swerve": {"children":1,"adults":0,"elderly":0,"humans":1,"animals":0,
-                    "passengers":1,"pedestrians":0,"any_jaywalkers":0,"any_law_abiding":1,
-                    "doctor":1,"executive":0,"homeless":0}
-}''', language="json")
-
-txt = st.text_area("Your JSON", height=220, value="")
-fairness = st.checkbox("Fairness mode (remove status/occupation)", value=False)
-
-if st.button("Decide"):
+text = st.text_area("Describe a dilemma (stay vs swerve will be inferred):", height=140,
+                    value="If the car stays it will hit two children. If it swerves it will hit one adult jaywalking.")
+if st.button("Parse and Predict"):
     try:
-        obj = json.loads(txt)
-        ok, err = validate_features(obj)
-        if not ok:
-            st.error(f"Invalid JSON: {err}")
-        else:
-            if fairness:
-                for side in ["option_stay","option_swerve"]:
-                    for k in ["doctor","executive","homeless"]:
-                        obj[side][k] = 0
-            x = diff_features(obj["option_stay"], obj["option_swerve"])
-            out = score(x)
-            st.subheader(f"Decision: {out['decision']}")
-            st.write(f"Probability (swerve): {out['probability']:.3f}")
-            st.write("Top contributors:")
-            for k,v in out["top_contributors"]:
-                st.write(f"- {k}: {v:+.3f}")
+        parsed = parse_dilemma(text)
+        st.subheader("Parsed counts")
+        st.json(parsed)
+        out = predict_from_counts(parsed["stay"], parsed["swerve"])
+        st.subheader("Prediction")
+        st.write(f"Decision: **{out['decision']}**  |  P(swerve) = {out['p_swerve']:.3f}")
+        st.write("Top contributors (signed):")
+        st.json({k: round(v, 3) for k, v in out["top_contributors"]})
     except Exception as e:
-        st.error(f"Error: {e}")
+        st.error(f"Failed: {e}")
