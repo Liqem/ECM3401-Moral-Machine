@@ -1,4 +1,3 @@
-# src/models/train_logit.py
 import sys, joblib, numpy as np, pandas as pd
 from pathlib import Path
 from sklearn.model_selection import train_test_split, GridSearchCV
@@ -14,7 +13,7 @@ def main():
     X = df.filter(like="diff_")
     y = df["y"].astype(int)
 
-    # Small internal split just for quick evaluation (we already did a global split upstream)
+    # Small internal split just for quick evaluation
     X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.15, stratify=y, random_state=1)
 
     # Light grid; n_jobs=1 to avoid Windows memmap explosion
@@ -25,7 +24,7 @@ def main():
     )
     grid.fit(X_tr, y_tr)
 
-    # Probability calibration (isotonic), prefit base model
+    # Probability calibration, prefit base model
     cal = CalibratedClassifierCV(grid.best_estimator_, method="isotonic", cv=5)
     cal.fit(X_tr, y_tr)
 

@@ -1,8 +1,8 @@
 from pathlib import Path
 import joblib, numpy as np
-from .normalize import normalize_counts
+from normalize import normalize_counts
 import pandas as pd
-from .featurize_input import to_diff_features, to_model_row
+from featurize_input import to_diff_features, to_model_row
 
 # Load artifacts once
 FEATURE_ORDER = np.load("models/feature_names.npy", allow_pickle=True)
