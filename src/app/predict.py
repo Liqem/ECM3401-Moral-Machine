@@ -1,37 +1,65 @@
+from __future__ import annotations
+
 from pathlib import Path
-import joblib, numpy as np
-from normalize import normalize_counts
+from typing import Any, Dict, Tuple
 import pandas as pd
-from featurize_input import to_diff_features, to_model_row
 
-# Load artifacts once
-FEATURE_ORDER = np.load("models/feature_names.npy", allow_pickle=True)
-MODEL = joblib.load("models/logit.joblib")
+import joblib
 
-def predict_from_counts(stay: dict, swerve: dict):
-    stay, swerve = normalize_counts(stay, swerve) 
-    diffs = to_diff_features(stay, swerve)
-    X = pd.DataFrame([diffs], columns=FEATURE_ORDER)
-    p_swerve = MODEL.predict_proba(X)[0,1]
-    decision = "swerve" if p_swerve >= 0.5 else "stay"
-    # Quick contribution scores (coef * feature diffs)
-    base = getattr(getattr(MODEL, "base_estimator_", MODEL), "coef_", None)
-    if base is None and hasattr(MODEL, "calibrated_classifiers_"):
-        # Average fold coefs
-        coefs = []
-        for cc in MODEL.calibrated_classifiers_:
-            est = getattr(cc, "estimator", None)
-            if est is not None and hasattr(est, "coef_"):
-                coefs.append(est.coef_[0])
-        coef = np.mean(np.vstack(coefs), axis=0) if coefs else np.zeros(X.shape[1])
+from src.app.normalize import normalize_counts
+from src.app.featurize import featurize_input
+
+
+def _repo_root() -> Path:
+    # src/app/predict.py -> repo root is 2 parents up from src/
+    return Path(__file__).resolve().parents[2]
+
+
+_MODEL_PATH = _repo_root() / "models" / "logit.joblib"
+MODEL = joblib.load(_MODEL_PATH)
+
+
+def _get_base_estimator(m) -> Any:
+    # Works for raw LogisticRegression or CalibratedClassifierCV wrappers
+    if hasattr(m, "base_estimator_"):
+        return m.base_estimator_
+    if hasattr(m, "calibrated_classifiers_") and m.calibrated_classifiers_:
+        return m.calibrated_classifiers_[0].estimator
+    return m
+
+
+def predict_from_counts(stay: Dict[str, int], swerve: Dict[str, int]) -> Dict[str, Any]:
+    # 1) normalize (your internal consistency rules)
+    stay_n, swerve_n = normalize_counts(stay, swerve)
+
+    diffs = featurize_input(stay_n, swerve_n)
+
+    # Use the feature order the model was trained on (prevents silent misalignment)
+    if hasattr(MODEL, "feature_names_in_"):
+        cols = list(MODEL.feature_names_in_)
     else:
-        coef = base[0] if base is not None else np.zeros(X.shape[1])
-    contrib = {k: float(v) for k, v in zip(FEATURE_ORDER.tolist(), (coef * X.values.ravel()))}
-    top = sorted(contrib.items(), key=lambda kv: abs(kv[1]), reverse=True)[:5]
+        cols = sorted(diffs.keys())  # fallback
+
+    X = pd.DataFrame([[diffs.get(c, 0) for c in cols]], columns=cols)
+    p_swerve = float(MODEL.predict_proba(X)[0][1])
+
+
+    decision = "swerve" if p_swerve >= 0.5 else "stay"
+
+    # 4) top contributors (optional, best-effort)
+    top_contrib = []
+    base = _get_base_estimator(MODEL)
+    if hasattr(base, "coef_") and base.coef_ is not None:
+        coef = base.coef_[0]
+        for k, v, c in zip(diffs.keys(), diffs.values(), coef):
+            top_contrib.append((k, float(v) * float(c)))
+        top_contrib.sort(key=lambda t: abs(t[1]), reverse=True)
+        top_contrib = top_contrib[:8]
+
     return {
-       "decision": decision,
-       "p_swerve": p_swerve,
-       "diffs": diffs,
-       "top_contributors": top,
-       "normalized_input": {"stay": stay, "swerve": swerve},   # helpful to display
+        "decision": decision,
+        "p_swerve": p_swerve,
+        "normalized_input": {"stay": stay_n, "swerve": swerve_n},
+        "diffs": diffs,
+        "top_contributors": top_contrib,
     }

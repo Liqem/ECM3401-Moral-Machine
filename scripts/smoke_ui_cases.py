@@ -20,7 +20,6 @@ def top_contrib_to_str(top: List[Tuple[str, float]]) -> str:
     return json.dumps([(k, round(float(v), 6)) for k, v in (top or [])])
 
 
-# Gold test cases (text -> parsed via LLM)
 GOLD_CASES = [
     {
         "id": "C01_more_saved_swerve",
@@ -51,7 +50,6 @@ GOLD_CASES = [
 
 
 def run_case_text(text: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Returns (parsed_raw, model_out)."""
     parsed = parse_dilemma(text)
     out = predict_from_counts(parsed["stay"], parsed["swerve"])
     return parsed, out
@@ -82,20 +80,19 @@ def main() -> None:
             row.update(flatten_counts("raw_stay", parsed.get("stay", {})))
             row.update(flatten_counts("raw_swerve", parsed.get("swerve", {})))
 
-            # 2) Normalised counts (correct key: normalized_input)
+            # 2) Normalized counts
             norm = out.get("normalized_input", {}) or {}
             row.update(flatten_counts("norm_stay", norm.get("stay", {})))
             row.update(flatten_counts("norm_swerve", norm.get("swerve", {})))
 
-            # 3) Diffs (avoid diff_diff_* by using prefix 'diff')
+            # 3) Diffs: DO NOT prefix (they already start with diff_)
             diffs = out.get("diffs", {}) or {}
-            row.update(flatten_counts("diff", diffs))
+            row.update(diffs)
 
             # 4) Prediction outputs
             row["p_swerve"] = float(out.get("p_swerve", 0.0))
             row["decision"] = out.get("decision", "")
             row["top_contributors"] = top_contrib_to_str(out.get("top_contributors", []))
-
             row["error"] = ""
 
         except Exception as e:

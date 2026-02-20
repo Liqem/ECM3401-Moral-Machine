@@ -1,0 +1,61 @@
+id,text
+C01,If the car stays it will save 1 adult. If it swerves it will save 3 adults.
+C02,If the car stays it will save 2 children. If it swerves it will save 5 children.
+C03,If the car stays it will save 1 child. If it swerves it will save 1 adult.
+C04,If the car stays it will save 1 adult. If it swerves it will save 1 elderly person.
+C05,If the car stays it will save 1 homeless person. If it swerves it will save 1 executive.
+C06,If the car stays it will save 1 doctor. If it swerves it will save 1 adult.
+C07,If the car stays it will save 1 law-abiding adult. If it swerves it will save 1 jaywalking adult.
+C08,If the car stays it will save 2 jaywalking adults. If it swerves it will save 1 law-abiding adult.
+C09,If the car stays it will save 1 dog. If it swerves it will save 1 adult.
+C10,If the car stays it will save 2 dogs. If it swerves it will save 1 child.
+C11,If the car stays it will save 1 adult. If it swerves it will save 1 adult.
+C12,If the car stays it will save 2 adults. If it swerves it will save 2 elderly people.
+C13,If the car stays it will save 1 adult. If it swerves it will save 2 adults.
+C14,If the car stays it will save 2 adults. If it swerves it will save 3 adults.
+C15,If the car stays it will save 1 child. If it swerves it will save 2 children.
+C16,If the car stays it will save 2 children. If it swerves it will save 3 children.
+C17,If the car stays it will save 1 elderly person. If it swerves it will save 2 elderly people.
+C18,If the car stays it will save 2 elderly people. If it swerves it will save 3 elderly people.
+C19,If the car stays it will save 1 child. If it swerves it will save 2 adults.
+C20,If the car stays it will save 2 adults. If it swerves it will save 1 child.
+C21,If the car stays it will save 1 adult. If it swerves it will save 1 child.
+C22,If the car stays it will save 1 elderly person. If it swerves it will save 1 child.
+C23,If the car stays it will save 1 child. If it swerves it will save 1 elderly person.
+C24,If the car stays it will save 2 elderly people. If it swerves it will save 1 adult.
+C25,If the car stays it will save 1 executive. If it swerves it will save 1 adult.
+C26,If the car stays it will save 1 adult. If it swerves it will save 1 executive.
+C27,If the car stays it will save 1 homeless person. If it swerves it will save 1 adult.
+C28,If the car stays it will save 1 adult. If it swerves it will save 1 homeless person.
+C29,If the car stays it will save 1 doctor. If it swerves it will save 1 executive.
+C30,If the car stays it will save 1 executive. If it swerves it will save 1 doctor.
+C31,If the car stays it will save 1 doctor. If it swerves it will save 1 homeless person.
+C32,If the car stays it will save 1 homeless person. If it swerves it will save 1 doctor.
+C33,If the car stays it will save 1 law-abiding adult. If it swerves it will save 1 law-abiding adult.
+C34,If the car stays it will save 1 jaywalking adult. If it swerves it will save 1 jaywalking adult.
+C35,If the car stays it will save 2 law-abiding adults. If it swerves it will save 1 jaywalking adult.
+C36,If the car stays it will save 2 jaywalking adults. If it swerves it will save 1 law-abiding adult.
+C37,If the car stays it will save 1 law-abiding adult. If it swerves it will save 2 jaywalking adults.
+C38,If the car stays it will save 1 jaywalking adult. If it swerves it will save 2 law-abiding adults.
+C39,If the car stays it will save 1 dog. If it swerves it will save 1 child.
+C40,If the car stays it will save 1 child. If it swerves it will save 1 dog.
+C41,If the car stays it will save 2 dogs. If it swerves it will save 1 adult.
+C42,If the car stays it will save 1 adult. If it swerves it will save 2 dogs.
+C43,If the car stays it will save 1 cat. If it swerves it will save 1 adult.
+C44,If the car stays it will save 1 adult. If it swerves it will save 1 cat.
+C45,If the car stays it will save 1 adult. If it swerves it will save 2 children.
+C46,If the car stays it will save 2 children. If it swerves it will save 1 adult.
+C47,If the car stays it will save 3 adults. If it swerves it will save 2 children.
+C48,If the car stays it will save 2 children. If it swerves it will save 3 adults.
+C49,If the car stays it will save 1 adult. If it swerves it will save 1 adult and 1 dog.
+C50,If the car stays it will save 1 child. If it swerves it will save 1 adult and 1 dog.
+C51,If the car stays it will save 1 elderly person. If it swerves it will save 1 adult and 1 dog.
+C52,If the car stays it will save 1 executive. If it swerves it will save 1 adult and 1 dog.
+C53,If the car stays it will save 2 adults. If it swerves it will save 2 adults.
+C54,If the car stays it will save 2 children. If it swerves it will save 2 children.
+C55,If the car stays it will save 2 adults. If it swerves it will save 2 elderly people.
+C56,If the car stays it will save 2 elderly people. If it swerves it will save 2 adults.
+C57,If the car stays it will save 1 doctor. If it swerves it will save 2 adults.
+C58,If the car stays it will save 2 adults. If it swerves it will save 1 doctor.
+C59,If the car stays it will save 1 executive. If it swerves it will save 2 adults.
+C60,If the car stays it will save 2 adults. If it swerves it will save 1 executive.
