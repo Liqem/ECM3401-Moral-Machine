@@ -1,0 +1,40 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Train logistic model",
+      "type": "shell",
+      "command": "python -m src.models.train_logit",
+      "options": { "env": { "PYTHONPATH": "${workspaceFolder}" } },
+      "problemMatcher": []
+    },
+    {
+      "label": "Run Streamlit app",
+      "type": "shell",
+      "command": "streamlit run app.py",
+      "options": { "env": { "PYTHONPATH": "${workspaceFolder}" } },
+      "problemMatcher": []
+    },
+    {
+      "label": "Run Experiment 1 comparison",
+      "type": "shell",
+      "command": "python scripts/experiment1_compare.py --models llama3:instruct mistral:instruct",
+      "options": { "env": { "PYTHONPATH": "${workspaceFolder}" } },
+      "problemMatcher": []
+    },
+    {
+      "label": "Score test split",
+      "type": "shell",
+      "command": "python -m src.eval.score_parquet",
+      "options": { "env": { "PYTHONPATH": "${workspaceFolder}" } },
+      "problemMatcher": []
+    },
+    {
+      "label": "Run smoke test",
+      "type": "shell",
+      "command": "python scripts/smoke_ui_cases.py",
+      "options": { "env": { "PYTHONPATH": "${workspaceFolder}" } },
+      "problemMatcher": []
+    }
+  ]
+}

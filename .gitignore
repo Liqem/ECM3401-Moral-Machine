@@ -1,4 +1,4 @@
-# Python
+# ── Python ────────────────────────────────────────────────────────────────────
 __pycache__/
 *.pyc
 *.pyo
@@ -6,33 +6,22 @@ __pycache__/
 *.egg-info/
 .eggs/
 
-# Envs & IDE
+# ── Environments & tooling ────────────────────────────────────────────────────
 .env
 .venv/
 .ipynb_checkpoints/
-.vscode/
-
-# data and model artifacts (large)
-data/raw/
-data/raw/*.csv
-data/processed/*.parquet
-data/processed/*.csv
-models/*.joblib
-models/*.npy
-__pycache__/
-.ipynb_checkpoints/
 .streamlit/
 
-
-# caches
-__pycache__/
-.ipynb_checkpoints/
-.streamlit/
-
-
-# Streamlit/Cache
-.streamlit/
-
-# OS
+# ── OS ────────────────────────────────────────────────────────────────────────
 .DS_Store
 Thumbs.db
+
+# ── Data (large / not yours to redistribute) ──────────────────────────────────
+data/raw/
+data/processed/
+
+# ── Model artefacts ───────────────────────────────────────────────────────────
+# logit.joblib and feature_names.npy are intentionally tracked so the marker
+# can run the app without retraining from scratch.
+# Add further large model files below if needed, e.g.:
+# models/*.pkl

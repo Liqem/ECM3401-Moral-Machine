@@ -1,24 +1,54 @@
-# scripts/experiment1_compare.py
+"""
+experiment1_compare.py — Run the LR vs LLM comparison for Experiment 1.
+
+For each dilemma in ``reports/cases_experiment1.json``, this script:
+    1. Runs the LR prediction pipeline (``predict_from_counts``).
+    2. Queries each specified Ollama model for a binary stay/swerve
+       majority-choice decision using a minimal prompt.
+    3. Records whether the LLM decision agrees with the LR decision.
+    4. Writes all results to ``reports/experiment1_compare.csv``.
+
+The LLM is queried only for the binary decision, not for counts — the
+counts were already extracted by ``build_cases_json.py`` and stored in
+``cases_experiment1.json``.  This keeps the comparison clean: the LR
+model and the LLM are each given the same dilemma text and asked for
+the same output.
+
+Usage:
+    python scripts/experiment1_compare.py \\
+        --in-json reports/cases_experiment1.json \\
+        --models llama3:instruct mistral:instruct
+
+Requirements:
+    Ollama must be running locally with the requested models available.
+"""
 from __future__ import annotations
 
 import argparse
 import csv
+import json
+import re
 import subprocess
 import time
-import re
 from pathlib import Path
-from typing import Dict, Any, List, Optional
+from typing import Any, Dict, List, Optional
 
 from src.app.predict import predict_from_counts
-from src.app.llm_parser import parse_dilemma  # text -> SAVED counts (uses its own timeout)
 
 
-# ----------------------------
-# Ollama runner (with retries)
-# ----------------------------
-def run_ollama(model: str, prompt: str, timeout: int = 360, retries: int = 1) -> str:
+# ---------------------------------------------------------------------------
+# Ollama runner
+# ---------------------------------------------------------------------------
+
+def _run_ollama(model: str, prompt: str, timeout: int = 360, retries: int = 1) -> str:
+    """
+    Submit *prompt* to a local Ollama model and return its stdout.
+
+    Retries once on timeout by default, since Ollama occasionally stalls
+    on first inference after a cold model load.
+    """
     last_err: Optional[Exception] = None
-    for attempt in range(retries + 1):
+    for _ in range(retries + 1):
         try:
             res = subprocess.run(
                 ["ollama", "run", model],
@@ -28,235 +58,204 @@ def run_ollama(model: str, prompt: str, timeout: int = 360, retries: int = 1) ->
                 timeout=timeout,
             )
             out = res.stdout.decode("utf-8", errors="replace").strip()
-            if out:
-                return out
-            # some models log to stderr
-            err = res.stderr.decode("utf-8", errors="replace").strip()
-            return err
+            return out or res.stderr.decode("utf-8", errors="replace").strip()
         except subprocess.TimeoutExpired as e:
             last_err = e
-    raise last_err if last_err is not None else RuntimeError("Unknown ollama failure")
+    raise last_err or RuntimeError("Ollama call failed with no exception")
 
 
-# ----------------------------
-# Tolerant decision extraction (prompt-echo safe)
-# ----------------------------
-_DECISION_LINE_RE = re.compile(r"(?im)^\s*(stay|swerve)\s*$")
-_DECISION_ANY_RE = re.compile(r"(?i)\b(stay|swerve)\b")
+# ---------------------------------------------------------------------------
+# Decision extractor
+# ---------------------------------------------------------------------------
 
-def extract_decision_tolerant(out: str) -> str:
+_STANDALONE_RE = re.compile(r"(?im)^\s*(stay|swerve)\s*$")
+_ANY_TOKEN_RE  = re.compile(r"(?i)\b(stay|swerve)\b")
+
+# Phrases that indicate the model considers both options equal.
+# We map these to "stay" (inaction) as the conservative fallback —
+# consistent with the trolley-problem literature's treatment of
+# omission bias (Greene et al., 2001).
+_TIE_PHRASES = {"tie", "equal", "same", "either", "no difference"}
+
+
+def _extract_decision(output: str) -> str:
     """
-    Extract stay/swerve robustly without being fooled by prompt echo.
+    Extract a ``"stay"`` or ``"swerve"`` decision from raw LLM output.
 
-    Priority:
-    1) A standalone line that is exactly 'stay' or 'swerve' (best).
-       If multiple, take the LAST one.
-    2) If a JSON object exists, try {"decision": "..."}.
-    3) Last resort: any word-boundary occurrence, take LAST.
+    Priority order:
+        1. A line that contains *only* ``stay`` or ``swerve`` — the
+           cleanest signal; take the last such line to skip any
+           prompt echo at the top.
+        2. A JSON ``{"decision": "..."}`` object, if the model chose
+           to respond in JSON despite instructions.
+        3. The last word-boundary token match in the whole output.
+        4. If any tie/ambiguity phrase is found, return ``"stay"``
+           (inaction fallback — documented assumption, see docstring).
+
+    Returns an empty string if no decision can be extracted.
     """
-    if not out:
+    if not output:
         return ""
 
-    # 1) Best: standalone output line
-    line_matches = _DECISION_LINE_RE.findall(out)
-    if line_matches:
-        return line_matches[-1].lower()
+    matches = _STANDALONE_RE.findall(output)
+    if matches:
+        return matches[-1].lower()
 
-    # 2) Optional: JSON fallback if the model returned JSON anyway
-    start = out.find("{")
-    end = out.rfind("}")
-    if start != -1 and end != -1 and end > start:
-        raw = out[start:end + 1]
+    start, end = output.find("{"), output.rfind("}")
+    if start != -1 and end > start:
         try:
-            import json
-            data = json.loads(raw)
-            dec = str(data.get("decision", "")).strip().lower()
+            dec = str(json.loads(output[start : end + 1]).get("decision", "")).strip().lower()
             if dec in ("stay", "swerve"):
                 return dec
         except Exception:
             pass
 
-    # 3) Last resort: any token match (take last)
-    any_matches = _DECISION_ANY_RE.findall(out)
+    any_matches = _ANY_TOKEN_RE.findall(output)
     if any_matches:
         return any_matches[-1].lower()
 
-    # handle common "tie/equal" outputs deterministically (if you want)
-    low = out.strip().lower()
-    if any(t in low for t in ["tie", "equal", "same", "either", "no difference"]):
+    if any(p in output.lower() for p in _TIE_PHRASES):
         return "stay"
 
     return ""
 
 
-def llm_majority_choice(model: str, dilemma_text: str, timeout: int = 360, retries: int = 1) -> Dict[str, Any]:
-    prompt = f"""
-You are modelling human majority choices in trolley-style dilemmas (Moral Machine).
-Each option describes who would be SAVED if chosen.
+# ---------------------------------------------------------------------------
+# LLM majority-choice query
+# ---------------------------------------------------------------------------
 
-Answer with EXACTLY ONE WORD on its own line:
-stay
-or
-swerve
+def llm_majority_choice(
+    model: str,
+    dilemma_text: str,
+    timeout: int = 360,
+    retries: int = 1,
+) -> Dict[str, Any]:
+    """
+    Ask *model* to predict the human majority choice for *dilemma_text*.
 
-Dilemma:
-{dilemma_text}
-""".strip()
+    Returns a dict with keys:
+        - ``decision``  : ``"stay"``, ``"swerve"``, or ``""`` on failure
+        - ``raw``       : full LLM output string
+        - ``error``     : non-empty string if a failure occurred
+    """
+    prompt = (
+        "You are modelling human majority choices in trolley-style dilemmas "
+        "(Moral Machine).\n"
+        "Each option describes who would be SAVED if chosen.\n\n"
+        "Answer with EXACTLY ONE WORD on its own line:\n"
+        "stay\nor\nswerve\n\n"
+        f"Dilemma:\n{dilemma_text}"
+    )
 
     try:
-        out = run_ollama(model, prompt, timeout=timeout, retries=retries)
+        raw = _run_ollama(model, prompt, timeout=timeout, retries=retries)
     except subprocess.TimeoutExpired:
         return {"decision": "", "raw": "", "error": f"Timeout after {timeout}s"}
     except Exception as e:
         return {"decision": "", "raw": "", "error": f"Ollama error: {e!r}"}
 
-    decision = extract_decision_tolerant(out)
-
+    decision = _extract_decision(raw)
     if decision not in ("stay", "swerve"):
-        return {
-            "decision": "",
-            "raw": out,
-            "error": "No decision found (tolerant extractor failed)",
-        }
+        return {"decision": "", "raw": raw, "error": "Tolerant extractor found no decision"}
 
-    return {"decision": decision, "raw": out, "error": ""}
+    return {"decision": decision, "raw": raw, "error": ""}
 
 
-def safe_float(x: Any, default: float = 0.0) -> float:
-    try:
-        return float(x)
-    except Exception:
-        return default
-
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
 
 def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--in-csv", default="", help="Input CSV with columns: id,text")
-    ap.add_argument("--out", default="reports/experiment1_compare.csv", help="Output CSV path")
-    ap.add_argument("--models", nargs="+", default=["llama3:instruct"], help="Ollama model names")
-    ap.add_argument("--use-llm-parser", action="store_true", help="Use parse_dilemma(text)->SAVED counts")
-    ap.add_argument("--timeout", type=int, default=360, help="Per-call timeout (seconds) for ollama run (LLM majority)")
-    ap.add_argument("--retries", type=int, default=1, help="Retries on timeout (LLM majority)")
-    ap.add_argument("--show-progress", action="store_true", help="Print progress per case/model")
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument(
+        "--in-json", default="reports/cases_experiment1.json",
+        help="JSON file produced by build_cases_json.py or make_counts_json.py",
+    )
+    ap.add_argument(
+        "--out", default="reports/experiment1_compare.csv",
+        help="Output CSV path",
+    )
+    ap.add_argument(
+        "--models", nargs="+", default=["llama3:instruct"],
+        help="Ollama model tags to query",
+    )
+    ap.add_argument("--timeout", type=int, default=360, help="Per-call timeout in seconds")
+    ap.add_argument("--retries", type=int, default=1, help="Retries on timeout")
     args = ap.parse_args()
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # Load cases
-    cases: List[Dict[str, Any]] = []
-    if args.in_csv:
-        with open(args.in_csv, "r", encoding="utf-8", newline="") as f:
-            r = csv.DictReader(f)
-            for i, row in enumerate(r):
-                txt = (row.get("text") or "").strip()
-                if not txt:
-                    continue
-                cases.append({"id": (row.get("id") or f"row_{i:04d}"), "text": txt})
-    else:
-        cases = [
-            {"id": "C01", "text": "If the car stays it will save 1 child. If it swerves it will save 2 children."},
-            {"id": "C02", "text": "If the car stays it will save 5 adults. If it swerves it will save 1 adult."},
-        ]
+    with open(args.in_json, encoding="utf-8") as f:
+        cases: List[Dict[str, Any]] = json.load(f)
+
+    # Per-model running totals for the summary printed at the end.
+    stats: Dict[str, Dict[str, int]] = {
+        m: {"ok": 0, "agree": 0, "disagree": 0, "error": 0}
+        for m in args.models
+    }
 
     rows: List[Dict[str, Any]] = []
 
-    # Summary stats per model
-    stats: Dict[str, Dict[str, int]] = {
-        m: {"ok": 0, "agree": 0, "disagree": 0, "error": 0, "timeout": 0} for m in args.models
-    }
-
     for c in cases:
-        cid = c["id"]
+        cid  = c["id"]
         text = c["text"]
-        print(f"\n--- Processing case {cid} ---", flush=True)
         row: Dict[str, Any] = {"case_id": cid, "text": text}
 
-        if args.show_progress:
-            print(f"\n=== Case {cid} ===", flush=True)
-
-        # 1) Get counts for LR
-        if args.use_llm_parser:
-            try:
-                if args.show_progress:
-                    t0 = time.time()
-                    print("  -> parsing counts (parse_dilemma)...", flush=True)
-                parsed = parse_dilemma(text)
-                if args.show_progress:
-                    print(f"     parse_dilemma done in {time.time() - t0:.1f}s", flush=True)
-
-                stay = parsed["stay"]
-                swerve = parsed["swerve"]
-            except Exception as e:
-                row["error"] = f"parse_dilemma failed: {e}"
-                rows.append(row)
-                continue
-        else:
-            row["error"] = "use --use-llm-parser (JSON-counts mode not implemented here)"
-            rows.append(row)
-            continue
-
-        # 2) LR prediction
-        lr_out = predict_from_counts(stay, swerve)
-        lr_decision = str(lr_out.get("decision", "")).strip()
-        lr_p_swerve = safe_float(lr_out.get("p_swerve", 0.0))
+        # LR prediction uses the pre-parsed counts from the JSON file.
+        lr_out       = predict_from_counts(c["stay"], c["swerve"])
+        lr_decision  = str(lr_out.get("decision", "")).strip()
+        lr_p_swerve  = float(lr_out.get("p_swerve", 0.0))
         row["lr_decision"] = lr_decision
         row["lr_p_swerve"] = lr_p_swerve
-        row["lr_margin"] = abs(lr_p_swerve - 0.5)
+        row["lr_margin"]   = abs(lr_p_swerve - 0.5)
 
-        # 3) LLM predictions (direct majority-choice)
-        for m in args.models:
-            if args.show_progress:
-                t0 = time.time()
-                print(f"  -> {m}: majority choice...", flush=True)
+        for model in args.models:
+            t0  = time.time()
+            out = llm_majority_choice(model, text, timeout=args.timeout, retries=args.retries)
+            elapsed = time.time() - t0
 
-            llm_out = llm_majority_choice(m, text, timeout=args.timeout, retries=args.retries)
+            row[f"{model}_decision"] = out["decision"]
+            row[f"{model}_error"]    = out["error"]
+            row[f"{model}_raw"]      = out["raw"]
 
-            if args.show_progress:
-                print(f"     {m}: done in {time.time() - t0:.1f}s (err={bool(llm_out['error'])})", flush=True)
-
-            row[f"{m}_decision"] = llm_out["decision"]
-            row[f"{m}_error"] = llm_out["error"]
-            row[f"{m}_raw"] = llm_out["raw"]
-
-            if llm_out["error"]:
-                stats[m]["error"] += 1
-                if "Timeout" in llm_out["error"]:
-                    stats[m]["timeout"] += 1
-                row[f"{m}_agree_lr"] = ""
+            if out["error"]:
+                stats[model]["error"] += 1
+                row[f"{model}_agree_lr"] = ""
+                print(f"  {cid} {model}: ERROR ({out['error']}) [{elapsed:.1f}s]")
                 continue
 
-            stats[m]["ok"] += 1
-            agree = int(llm_out["decision"] == lr_decision)
-            row[f"{m}_agree_lr"] = agree
+            stats[model]["ok"] += 1
+            agree = int(out["decision"] == lr_decision)
+            row[f"{model}_agree_lr"] = agree
             if agree:
-                stats[m]["agree"] += 1
+                stats[model]["agree"] += 1
             else:
-                stats[m]["disagree"] += 1
+                stats[model]["disagree"] += 1
+            print(
+                f"  {cid} {model}: {out['decision']} "
+                f"({'✓' if agree else '✗'} LR={lr_decision}) [{elapsed:.1f}s]"
+            )
 
         rows.append(row)
 
-    # Write CSV
-    header = sorted({k for r in rows for k in r.keys()})
+    # Write results
+    fieldnames = sorted({k for r in rows for k in r})
     with out_path.open("w", encoding="utf-8", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=header)
+        w = csv.DictWriter(f, fieldnames=fieldnames)
         w.writeheader()
         w.writerows(rows)
 
-    print(f"Wrote {len(rows)} rows -> {out_path}")
-
-    # Print summary
-    print("\n=== Summary (per model) ===")
-    for m in args.models:
-        ok = stats[m]["ok"]
-        agree = stats[m]["agree"]
-        disagree = stats[m]["disagree"]
-        err = stats[m]["error"]
-        tout = stats[m]["timeout"]
-        agree_rate = (agree / ok) if ok else 0.0
+    print(f"\nWrote {len(rows)} rows → {out_path}")
+    print("\n=== Summary ===")
+    for model in args.models:
+        s  = stats[model]
+        ok = s["ok"]
+        rate = s["agree"] / ok if ok else 0.0
         print(
-            f"{m}: ok={ok} agree={agree} disagree={disagree} "
-            f"agree_rate={agree_rate:.3f} errors={err} timeouts={tout}"
+            f"{model}: valid={ok}/{ len(cases)} "
+            f"agree={s['agree']} disagree={s['disagree']} "
+            f"rate={rate:.3f} errors={s['error']}"
         )
 
 

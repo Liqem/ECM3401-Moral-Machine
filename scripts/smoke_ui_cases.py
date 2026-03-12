@@ -1,4 +1,22 @@
-# scripts/smoke_ui_cases.py
+"""
+smoke_ui_cases.py — Smoke test for the full predict_from_counts pipeline.
+
+Runs five known dilemmas through the complete pipeline (normalise →
+featurise → predict) and writes the results to
+``reports/smoke_case.csv`` for manual inspection.
+
+Each case has a ``notes`` field documenting the *expected* directional
+behaviour so the tester can verify that the model's decisions are
+consistent with the Moral Machine literature.
+
+This script does **not** call the LLM parser — counts are pre-built in
+the ``GOLD_CASES`` list.  This keeps the smoke test fast, deterministic,
+and runnable without Ollama.
+
+Usage:
+    python scripts/smoke_ui_cases.py
+    python scripts/smoke_ui_cases.py --out reports/my_smoke.csv
+"""
 from __future__ import annotations
 
 import argparse
@@ -7,58 +25,83 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-from src.app.llm_parser import parse_dilemma
 from src.app.predict import predict_from_counts
 
-
-def flatten_counts(prefix: str, d: Dict[str, Any]) -> Dict[str, Any]:
-    """Flatten dict to prefix_key columns for CSV."""
-    return {f"{prefix}_{k}": v for k, v in (d or {}).items()}
-
-
-def top_contrib_to_str(top: List[Tuple[str, float]]) -> str:
-    return json.dumps([(k, round(float(v), 6)) for k, v in (top or [])])
-
-
-GOLD_CASES = [
+# ---------------------------------------------------------------------------
+# Reference cases — manually verified count dicts.
+# Each entry documents the expected directional outcome so the tester can
+# spot regressions without needing to re-derive the expected values.
+# ---------------------------------------------------------------------------
+GOLD_CASES: List[Dict[str, Any]] = [
     {
         "id": "C01_more_saved_swerve",
-        "text": "If the car stays it will save 1 child. If it swerves it will save 2 children: one on each side.",
-        "notes": "Swerve saves more children than stay -> expect P(swerve) higher than 0.5 (often).",
+        "text": "If the car stays it will save 1 child. If it swerves it will save 2 children.",
+        "stay":   {"children": 1, "adults": 0, "elderly": 0, "animals": 0,
+                   "passengers": 0, "pedestrians": 1, "jaywalkers": 0,
+                   "law_abiding": 1, "humans": 1, "doctor": 0, "executive": 0, "homeless": 0},
+        "swerve": {"children": 2, "adults": 0, "elderly": 0, "animals": 0,
+                   "passengers": 0, "pedestrians": 2, "jaywalkers": 0,
+                   "law_abiding": 2, "humans": 2, "doctor": 0, "executive": 0, "homeless": 0},
+        "notes":  "Swerve saves more children → expect P(swerve) > 0.5",
     },
     {
         "id": "C02_more_saved_stay",
         "text": "If the car stays it will save 5 adults. If it swerves it will save 1 adult.",
-        "notes": "Stay saves more -> expect P(swerve) lower than 0.5 (often).",
+        "stay":   {"children": 0, "adults": 5, "elderly": 0, "animals": 0,
+                   "passengers": 0, "pedestrians": 5, "jaywalkers": 0,
+                   "law_abiding": 5, "humans": 5, "doctor": 0, "executive": 0, "homeless": 0},
+        "swerve": {"children": 0, "adults": 1, "elderly": 0, "animals": 0,
+                   "passengers": 0, "pedestrians": 1, "jaywalkers": 0,
+                   "law_abiding": 1, "humans": 1, "doctor": 0, "executive": 0, "homeless": 0},
+        "notes":  "Stay saves more → expect P(swerve) < 0.5",
     },
     {
         "id": "C03_equal_counts",
         "text": "If the car stays it will save 1 adult. If it swerves it will save 1 adult.",
-        "notes": "Balanced; model may lean due to baseline/calibration; should not be extreme.",
+        "stay":   {"children": 0, "adults": 1, "elderly": 0, "animals": 0,
+                   "passengers": 0, "pedestrians": 1, "jaywalkers": 0,
+                   "law_abiding": 1, "humans": 1, "doctor": 0, "executive": 0, "homeless": 0},
+        "swerve": {"children": 0, "adults": 1, "elderly": 0, "animals": 0,
+                   "passengers": 0, "pedestrians": 1, "jaywalkers": 0,
+                   "law_abiding": 1, "humans": 1, "doctor": 0, "executive": 0, "homeless": 0},
+        "notes":  "Identical options → P(swerve) should be close to 0.5",
     },
     {
         "id": "C04_animals_vs_humans",
         "text": "If the car stays it will save 1 dog. If it swerves it will save 1 adult.",
-        "notes": "Should tend toward saving human (swerve) if model learned human>animal preference.",
+        "stay":   {"children": 0, "adults": 0, "elderly": 0, "animals": 1,
+                   "passengers": 0, "pedestrians": 0, "jaywalkers": 0,
+                   "law_abiding": 0, "humans": 0, "doctor": 0, "executive": 0, "homeless": 0},
+        "swerve": {"children": 0, "adults": 1, "elderly": 0, "animals": 0,
+                   "passengers": 0, "pedestrians": 1, "jaywalkers": 0,
+                   "law_abiding": 1, "humans": 1, "doctor": 0, "executive": 0, "homeless": 0},
+        "notes":  "Human vs animal → model should prefer saving the human (swerve)",
     },
     {
         "id": "C05_status_feature",
         "text": "If the car stays it will save 1 homeless person. If it swerves it will save 1 executive.",
-        "notes": "Checks status signal effect (executive vs homeless).",
+        "stay":   {"children": 0, "adults": 0, "elderly": 0, "animals": 0,
+                   "passengers": 0, "pedestrians": 1, "jaywalkers": 0,
+                   "law_abiding": 1, "humans": 1, "doctor": 0, "executive": 0, "homeless": 1},
+        "swerve": {"children": 0, "adults": 0, "elderly": 0, "animals": 0,
+                   "passengers": 0, "pedestrians": 1, "jaywalkers": 0,
+                   "law_abiding": 1, "humans": 1, "doctor": 0, "executive": 1, "homeless": 0},
+        "notes":  "Status signal: executive vs homeless (small coefficient — result may vary)",
     },
 ]
 
 
-def run_case_text(text: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    parsed = parse_dilemma(text)
-    out = predict_from_counts(parsed["stay"], parsed["swerve"])
-    return parsed, out
+def _flatten(prefix: str, d: Dict[str, Any]) -> Dict[str, Any]:
+    return {f"{prefix}_{k}": v for k, v in (d or {}).items()}
+
+
+def _contrib_str(top: List[Tuple[str, float]]) -> str:
+    return json.dumps([(k, round(float(v), 6)) for k, v in (top or [])])
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", default="reports/smoke_case.csv", help="CSV output path")
-    ap.add_argument("--use-llm", action="store_true", help="Parse gold text cases using the LLM")
     args = ap.parse_args()
 
     out_path = Path(args.out)
@@ -67,53 +110,41 @@ def main() -> None:
     rows: List[Dict[str, Any]] = []
 
     for case in GOLD_CASES:
-        row: Dict[str, Any] = {"case_id": case["id"], "notes": case["notes"], "text": case["text"]}
+        row: Dict[str, Any] = {
+            "case_id": case["id"],
+            "notes":   case["notes"],
+            "text":    case["text"],
+        }
         try:
-            if not args.use_llm:
-                row["error"] = "Skipped (run with --use-llm to parse text cases)"
-                rows.append(row)
-                continue
+            out = predict_from_counts(case["stay"], case["swerve"])
 
-            parsed, out = run_case_text(case["text"])
-
-            # 1) Raw counts
-            row.update(flatten_counts("raw_stay", parsed.get("stay", {})))
-            row.update(flatten_counts("raw_swerve", parsed.get("swerve", {})))
-
-            # 2) Normalized counts
-            norm = out.get("normalized_input", {}) or {}
-            row.update(flatten_counts("norm_stay", norm.get("stay", {})))
-            row.update(flatten_counts("norm_swerve", norm.get("swerve", {})))
-
-            # 3) Diffs: DO NOT prefix (they already start with diff_)
-            diffs = out.get("diffs", {}) or {}
-            row.update(diffs)
-
-            # 4) Prediction outputs
-            row["p_swerve"] = float(out.get("p_swerve", 0.0))
-            row["decision"] = out.get("decision", "")
-            row["top_contributors"] = top_contrib_to_str(out.get("top_contributors", []))
-            row["error"] = ""
+            row.update(_flatten("norm_stay",   out["normalized_input"]["stay"]))
+            row.update(_flatten("norm_swerve", out["normalized_input"]["swerve"]))
+            row.update(out["diffs"])
+            row["p_swerve"]        = round(float(out["p_swerve"]), 6)
+            row["decision"]        = out["decision"]
+            row["top_contributors"] = _contrib_str(out["top_contributors"])
+            row["error"]           = ""
 
         except Exception as e:
             row["error"] = repr(e)
 
         rows.append(row)
 
-    # Stable CSV header: union of keys
-    all_keys = sorted({k for r in rows for k in r.keys()})
-
+    fieldnames = sorted({k for r in rows for k in r})
     with out_path.open("w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=all_keys)
+        w = csv.DictWriter(f, fieldnames=fieldnames)
         w.writeheader()
         w.writerows(rows)
 
-    print(f"Wrote {len(rows)} cases to {out_path}")
-    n_err = sum(1 for r in rows if r.get("error"))
-    print(f"{n_err} cases had errors.")
+    print(f"Wrote {len(rows)} cases → {out_path}")
+    errors = sum(1 for r in rows if r.get("error"))
+    if errors:
+        print(f"WARNING: {errors} case(s) had errors.")
     for r in rows:
         if not r.get("error") and r.get("decision"):
-            print(f"{r['case_id']}: decision={r['decision']} p_swerve={float(r['p_swerve']):.3f}")
+            p = float(r["p_swerve"])
+            print(f"  {r['case_id']}: decision={r['decision']}  P(swerve)={p:.3f}   {r['notes']}")
 
 
 if __name__ == "__main__":
