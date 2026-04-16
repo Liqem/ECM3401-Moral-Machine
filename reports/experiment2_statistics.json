@@ -1,0 +1,44 @@
+{
+  "A_vs_B": {
+    "n_participants_a": 7,
+    "n_participants_b": 7,
+    "agree_A": 50,
+    "total_A": 70,
+    "rate_A": 0.7143,
+    "agree_B": 44,
+    "total_B": 70,
+    "rate_B": 0.6286,
+    "odds_ratio": 1.4773,
+    "p_value": 0.3684,
+    "significant_0.05": false,
+    "note": "Response-level Fisher's exact; within-participant correlation not modelled."
+  },
+  "A_vs_C": {
+    "n_participants_a": 7,
+    "n_participants_b": 7,
+    "agree_A": 50,
+    "total_A": 70,
+    "rate_A": 0.7143,
+    "agree_C": 48,
+    "total_C": 70,
+    "rate_C": 0.6857,
+    "odds_ratio": 1.1458,
+    "p_value": 0.8538,
+    "significant_0.05": false,
+    "note": "Response-level Fisher's exact; within-participant correlation not modelled."
+  },
+  "B_vs_C": {
+    "n_participants_a": 7,
+    "n_participants_b": 7,
+    "agree_B": 44,
+    "total_B": 70,
+    "rate_B": 0.6286,
+    "agree_C": 48,
+    "total_C": 70,
+    "rate_C": 0.6857,
+    "odds_ratio": 0.7756,
+    "p_value": 0.5935,
+    "significant_0.05": false,
+    "note": "Response-level Fisher's exact; within-participant correlation not modelled."
+  }
+}

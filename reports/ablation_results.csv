@@ -1,0 +1,4 @@
+model,accuracy,acc_ci_lo,acc_ci_hi,log_loss,brier,ece,ece_ci_lo,ece_ci_hi
+Majority-class baseline,0.5407,—,—,7.4038,0.4593,—,—,—
+Full model (12 features),0.7167,0.7153,0.7182,0.5719,0.1934,0.00219,0.00165,0.00391
+"Ablated model (9 features, no occupation)",0.7159,0.7144,0.7174,0.5723,0.1935,0.00194,0.00141,0.00366

@@ -1,0 +1,4 @@
+condition,label,N_participants,mean_agreement,sd,min,max
+A,A: Control,7,0.7143,0.1864,0.5,1.0
+B,B: LR advice,7,0.6286,0.1113,0.5,0.8
+C,C: LLM advice,7,0.6857,0.234,0.2,0.9

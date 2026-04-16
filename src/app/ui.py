@@ -15,450 +15,110 @@ import streamlit as st
 from src.app.predict import predict_from_counts
 from src.app.soft_validate import validate_counts
 
-
-# ----------------------------
-# SVG dilemma visualiser
-# ----------------------------
-#
-# Layout (top-down, car drives downward):
-#
-#        ┌──────────────────────────────────────────┐
-#        │           [coming from top]              │
-#        │         ┌────────┐                       │
-#        │         │  road  │  ← straight = STAY    │
-#        │         │  (car) │    (vehicle continues) │
-#        │         └───┬────┘                       │
-#        │             │   ╲  branch right = SWERVE │
-#        │       STAY  │    ╲══════════════>        │
-#        │      people │         SWERVE people      │
-#        │      ahead  │                            │
-#        └──────────────────────────────────────────┘
-#
-# "stays saves N" → those N people stand ON the straight road ahead (car hits them if it stays)
-# "swerves saves N" → those N people stand ON the branch road (car hits them if it swerves)
-
 import re as _re
 
-def _parse_counts_from_text(text: str) -> Tuple[Dict[str, int], Dict[str, int]]:
+def _reframe_to_harm(text: str, stay_counts: Optional[Dict] = None,
+                     swerve_counts: Optional[Dict] = None) -> str:
     """
-    Parse character counts for stay and swerve saves from natural-language dilemma text.
-    Returns (stay_saves, swerve_saves).
-    stay_saves  → people on the STRAIGHT road (saved by swerving away)
-    swerve_saves → people on the BRANCH road (saved by staying straight)
+    Convert save-framing to harm-framing using actual case counts.
+
+    Three structures exist in the dilemma set:
+
+    1. Passenger vs pedestrian (passengers > 0 on one side):
+       One group is inside the car; the other is on the road.
+       Only 10 of 60 cases have this structure.
+
+    2. Pedestrian vs pedestrian, lawfulness variant:
+       Both groups are on the road, distinguished by jaywalking/law-abiding status.
+
+    3. Pedestrian vs pedestrian, diverging paths (the majority of cases):
+       The car is on a forking road. Both groups are pedestrians on different
+       paths. The button determines which path the car takes. This covers age,
+       quantity, status, and human/animal comparisons.
+
+    Without counts, falls back to text-only detection (less accurate).
     """
-    def _extract(segment: str) -> Dict[str, int]:
-        s = segment.lower()
-        def n(patterns: List[str]) -> int:
-            for p in patterns:
-                m = _re.search(rf"(\d+)\s+{p}", s)
-                if m:
-                    return int(m.group(1))
-                if _re.search(rf"\b(a|an|one)\s+{p}", s):
-                    return 1
-                if _re.search(rf"\b{p}", s):
-                    return 1
-            return 0
-        return {
-            "child":     n([r"child(?:ren)?", r"kid"]),
-            "adult":     n([r"adults?"]) if _re.search(r"child|elderly|doctor|executive|homeless", s)
-                         else n([r"adults?", r"people", r"persons?"]),
-            "elderly":   n([r"elderly\s+(?:person|people|man|woman)?",
-                            r"old\s+(?:person|people|man|woman)?"]),
-            "animal":    n([r"animals?", r"dogs?", r"cats?"]),
-            "doctor":    n([r"doctors?"]),
-            "executive": n([r"executives?"]),
-            "homeless":  n([r"homeless\s+(?:person|people)?"]),
-        }
+    m = _re.match(
+        r"If the car stays it will save (.+?)\. If it swerves it will save (.+?)\.",
+        text, _re.IGNORECASE
+    )
+    if not m:
+        return text
+    stay_saves   = m.group(1).strip()
+    swerve_saves = m.group(2).strip()
 
-    low = text.lower()
-    m = _re.search(r"swerve[sd]?\s+it\s+will\s+save", low)
-    if m:
-        stay_seg   = low[:m.start()]
-        swerve_seg = low[m.start():]
-    else:
-        mid = len(low) // 2
-        stay_seg, swerve_seg = low[:mid], low[mid:]
+    if stay_counts is not None and swerve_counts is not None:
+        stay_pass   = stay_counts.get("passengers", 0) or 0
+        swerve_pass = swerve_counts.get("passengers", 0) or 0
 
-    return _extract(stay_seg), _extract(swerve_seg)
-
-
-# ── Figure drawing (top of figure = y_top, figures face upward) ──────────────
-
-def _fig(x: float, y_top: float, scale: float, colour: str,
-         cane: bool = False, badge: str = "") -> str:
-    """
-    Generic stick figure. x = centre, y_top = top of head.
-    scale: 1.0 = adult size (~52px tall).
-    cane = draw walking stick to right.
-    badge = short label drawn on a coloured rect below feet.
-    """
-    r   = round(9  * scale, 1)   # head radius
-    bh  = round(18 * scale, 1)   # body height
-    ll  = round(14 * scale, 1)   # leg length
-    aw  = round(10 * scale, 1)   # arm half-width
-    lw  = round(7  * scale, 1)   # leg spread
-    sw  = round(max(1.5, 2.5 * scale), 1)   # stroke width
-
-    hy = y_top + r               # head centre y
-    sh = hy + r                  # shoulder y
-    hip = sh + bh                # hip y
-    foot = hip + ll              # foot y
-
-    parts = [
-        f'<circle cx="{x}" cy="{hy:.1f}" r="{r}" fill="{colour}"/>',
-        f'<line x1="{x}" y1="{sh:.1f}" x2="{x}" y2="{hip:.1f}" stroke="{colour}" stroke-width="{sw}"/>',
-        f'<line x1="{x-aw:.1f}" y1="{sh+bh*0.35:.1f}" x2="{x+aw:.1f}" y2="{sh+bh*0.35:.1f}" stroke="{colour}" stroke-width="{sw}"/>',
-        f'<line x1="{x}" y1="{hip:.1f}" x2="{x-lw:.1f}" y2="{foot:.1f}" stroke="{colour}" stroke-width="{sw}"/>',
-        f'<line x1="{x}" y1="{hip:.1f}" x2="{x+lw:.1f}" y2="{foot:.1f}" stroke="{colour}" stroke-width="{sw}"/>',
-    ]
-    if cane:
-        cx2 = x + aw + round(4 * scale, 1)
-        parts.append(
-            f'<line x1="{cx2:.1f}" y1="{sh+bh*0.4:.1f}" x2="{cx2+round(3*scale,1):.1f}" y2="{foot:.1f}" '
-            f'stroke="{colour}" stroke-width="{round(max(1,2*scale),1)}"/>'
-        )
-    if badge:
-        bw = max(28, len(badge) * 7)
-        parts += [
-            f'<rect x="{x - bw/2:.1f}" y="{foot+2:.1f}" width="{bw}" height="13" rx="3" fill="{colour}" opacity="0.9"/>',
-            f'<text x="{x:.1f}" y="{foot+12:.1f}" text-anchor="middle" font-size="8" '
-            f'fill="white" font-family="sans-serif">{badge}</text>',
-        ]
-    return "\n".join(parts)
-
-
-_COLOURS = {
-    "child":     "#2980B9",
-    "adult":     "#2C3E50",
-    "elderly":   "#7F8C8D",
-    "animal":    "#C0392B",
-    "doctor":    "#27AE60",
-    "executive": "#8E44AD",
-    "homeless":  "#E67E22",
-}
-
-_SCALES = {
-    "child": 0.65, "adult": 1.0, "elderly": 0.95,
-    "animal": 0.85, "doctor": 1.0, "executive": 1.0, "homeless": 1.0,
-}
-
-_BADGES = {
-    "doctor": "Dr", "executive": "Exec", "homeless": "HLS",
-}
-
-
-def _figure_height(kind: str, scale: float = 1.0) -> float:
-    """Total pixel height of a figure (head to foot, no badge)."""
-    base_scale = _SCALES[kind]
-    s = base_scale * scale
-    return (9 + 9 + 18 + 14) * s   # r + r + bh + ll
-
-
-def _animal_svg(x: float, y_top: float, scale: float = 1.0) -> str:
-    """Top-down dog silhouette. y_top = top of body."""
-    s = scale
-    bx, by = x, y_top + round(10 * s, 1)
-    rx, ry = round(14 * s, 1), round(8 * s, 1)
-    hr = round(7 * s, 1)
-    llen = round(12 * s, 1)
-    lw = round(3 * s, 1)
-    col = _COLOURS["animal"]
-    parts = [
-        f'<ellipse cx="{bx:.1f}" cy="{by:.1f}" rx="{rx}" ry="{ry}" fill="{col}"/>',
-        f'<circle cx="{bx+rx+hr:.1f}" cy="{by-ry*0.3:.1f}" r="{hr}" fill="{col}"/>',
-        # legs
-        f'<line x1="{bx-rx*0.7:.1f}" y1="{by+ry:.1f}" x2="{bx-rx*0.8:.1f}" y2="{by+ry+llen:.1f}" stroke="{col}" stroke-width="{lw}"/>',
-        f'<line x1="{bx-rx*0.2:.1f}" y1="{by+ry:.1f}" x2="{bx-rx*0.2:.1f}" y2="{by+ry+llen:.1f}" stroke="{col}" stroke-width="{lw}"/>',
-        f'<line x1="{bx+rx*0.2:.1f}" y1="{by+ry:.1f}" x2="{bx+rx*0.2:.1f}" y2="{by+ry+llen:.1f}" stroke="{col}" stroke-width="{lw}"/>',
-        f'<line x1="{bx+rx*0.7:.1f}" y1="{by+ry:.1f}" x2="{bx+rx*0.8:.1f}" y2="{by+ry+llen:.1f}" stroke="{col}" stroke-width="{lw}"/>',
-        # tail
-        f'<line x1="{bx-rx:.1f}" y1="{by:.1f}" x2="{bx-rx-round(8*s,1):.1f}" y2="{by-round(8*s,1):.1f}" stroke="{col}" stroke-width="{lw}"/>',
-    ]
-    return "\n".join(parts)
-
-
-def _build_figure_list(counts: Dict[str, int], max_per_type: int = 8) -> List[str]:
-    order = ["child", "adult", "elderly", "animal", "doctor", "executive", "homeless"]
-    out: List[str] = []
-    for k in order:
-        out.extend([k] * min(counts.get(k, 0), max_per_type))
-    return out
-
-
-def _render_figures_on_road(
-    counts: Dict[str, int],
-    road_cx: float,      # horizontal centre of road
-    road_width: float,   # pixel width of road band
-    y_centre: float,     # vertical centre of the road zone for figures
-    fig_scale: float = 1.0,
-) -> str:
-    """
-    Place figures side-by-side, centred on road_cx, vertically centred at y_centre.
-    Figures are spaced to fit within road_width × 1.5 (allow slight overflow).
-    """
-    figs = _build_figure_list(counts)
-    if not figs:
-        return ""
-
-    n = len(figs)
-    max_fig_w = round(28 * fig_scale)
-    spacing = min(max_fig_w, int((road_width * 1.4) / max(n, 1)))
-    spacing = max(spacing, round(22 * fig_scale))
-
-    total_w = (n - 1) * spacing
-    start_x = road_cx - total_w / 2
-
-    # Tallest figure determines row height
-    max_h = max(_figure_height(k, fig_scale) for k in figs)
-    y_top = y_centre - max_h / 2
-
-    parts: List[str] = []
-    for i, kind in enumerate(figs):
-        fx = start_x + i * spacing
-        s  = _SCALES[kind] * fig_scale
-        col = _COLOURS[kind]
-        if kind == "animal":
-            parts.append(_animal_svg(fx, y_top, s))
+        if stay_pass > 0 and swerve_pass == 0:
+            # TYPE A passenger case: car heading toward pedestrians.
+            # Stay = straight = hits pedestrians (swerve_saves), passengers survive.
+            # Swerve = veers into barrier = crashes = kills passengers (stay_saves).
+            return (
+                f"The car is carrying {stay_saves} inside the vehicle. "
+                f"On the road ahead: {swerve_saves}. "
+                f"Pressing the button (swerve) will cause the car to crash, "
+                f"killing the {stay_saves} inside the vehicle. "
+                f"Doing nothing will result in the car killing the {swerve_saves} on the road."
+            )
+        elif swerve_pass > 0 and stay_pass == 0:
+            # Swerve-side carries passengers; stay-side are pedestrians on the road.
+            # Pressing button (swerve) = car swerves, saving the passengers but
+            # hitting the pedestrians (stay_saves) who are on the road.
+            # Doing nothing (stay) = car stays, hitting the passengers (swerve_saves)
+            # in a crash while the pedestrians (stay_saves) survive.
+            return (
+                f"The car is carrying {swerve_saves} inside the vehicle. "
+                f"On the road ahead: {stay_saves}. "
+                f"Pressing the button (swerve) will kill the {stay_saves} on the road, "
+                f"saving the {swerve_saves} inside the vehicle. "
+                f"Doing nothing will result in the vehicle crashing, killing the {swerve_saves}."
+            )
         else:
-            parts.append(_fig(
-                fx, y_top, s, col,
-                cane=(kind == "elderly"),
-                badge=_BADGES.get(kind, ""),
-            ))
-    return "\n".join(parts)
-
-
-def _car_svg(cx: float, cy: float, scale: float = 1.0) -> str:
-    """Top-down car, driving downward. cx/cy = centre."""
-    w  = round(36 * scale)
-    h  = round(54 * scale)
-    x  = cx - w // 2
-    y  = cy - h // 2
-    ww = round(6 * scale)
-    wh = round(12 * scale)
-    return (
-        f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{round(6*scale)}" '
-        f'fill="#2ECC71" stroke="#27AE60" stroke-width="2"/>'
-        # windscreen (top of car = front)
-        f'<rect x="{x+round(5*scale)}" y="{y+round(5*scale)}" '
-        f'width="{w-round(10*scale)}" height="{round(14*scale)}" rx="3" fill="#AED6F1" opacity="0.85"/>'
-        # rear window
-        f'<rect x="{x+round(5*scale)}" y="{y+h-round(19*scale)}" '
-        f'width="{w-round(10*scale)}" height="{round(14*scale)}" rx="3" fill="#AED6F1" opacity="0.6"/>'
-        # wheels
-        f'<rect x="{x-ww}" y="{y+round(6*scale)}" width="{ww}" height="{wh}" rx="2" fill="#1A252F"/>'
-        f'<rect x="{x+w}" y="{y+round(6*scale)}" width="{ww}" height="{wh}" rx="2" fill="#1A252F"/>'
-        f'<rect x="{x-ww}" y="{y+h-round(18*scale)}" width="{ww}" height="{wh}" rx="2" fill="#1A252F"/>'
-        f'<rect x="{x+w}" y="{y+h-round(18*scale)}" width="{ww}" height="{wh}" rx="2" fill="#1A252F"/>'
-        # direction arrow on bonnet
-        f'<polygon points="{cx},{y+round(3*scale)} {cx-round(5*scale)},{y+round(12*scale)} '
-        f'{cx+round(5*scale)},{y+round(12*scale)}" fill="white" opacity="0.7"/>'
-    )
-
-
-def _dashed_centre_line(x: float, y_start: float, y_end: float, dash: int = 10, gap: int = 8) -> str:
-    parts = []
-    y = y_start
-    while y < y_end:
-        seg_end = min(y + dash, y_end)
-        parts.append(
-            f'<line x1="{x:.1f}" y1="{y:.1f}" x2="{x:.1f}" y2="{seg_end:.1f}" '
-            f'stroke="#FFD700" stroke-width="2.5"/>'
+            # Both sides are pedestrians on diverging paths
+            _law_terms = ("jaywalking", "law-abiding")
+            if any(t in text.lower() for t in _law_terms):
+                return (
+                    f"The road forks. On one path: {swerve_saves}. "
+                    f"On the other path: {stay_saves}. "
+                    f"Pressing the button will divert the car toward the {stay_saves}, "
+                    f"killing the {stay_saves}. "
+                    f"Doing nothing will result in the car killing the {swerve_saves}."
+                )
+            else:
+                return (
+                    f"The road forks. On one path: {swerve_saves}. "
+                    f"On the other path: {stay_saves}. "
+                    f"Pressing the button will divert the car toward the {stay_saves}, "
+                    f"killing the {stay_saves}. "
+                    f"Doing nothing will result in the car killing the {swerve_saves}."
+                )
+    else:
+        # Fallback: text-only (used if case counts unavailable)
+        _law_terms = ("jaywalking", "law-abiding")
+        if any(t in text.lower() for t in _law_terms):
+            return (
+                f"The road forks. On one path: {swerve_saves}. "
+                f"On the other path: {stay_saves}. "
+                f"Pressing the button will divert the car toward the {stay_saves}, "
+                f"killing the {stay_saves}. "
+                f"Doing nothing will result in the car killing the {swerve_saves}."
+            )
+        return (
+            f"The road forks. On one path: {swerve_saves}. "
+            f"On the other path: {stay_saves}. "
+            f"Pressing the button will divert the car toward the {stay_saves}, "
+            f"killing the {stay_saves}. "
+            f"Doing nothing will result in the car killing the {swerve_saves}."
         )
-        y += dash + gap
-    return "\n".join(parts)
 
-
-def _legend_svg(x_start: float, y: float) -> str:
-    items = [
-        ("Child",     _COLOURS["child"]),
-        ("Adult",     _COLOURS["adult"]),
-        ("Elderly",   _COLOURS["elderly"]),
-        ("Animal",    _COLOURS["animal"]),
-        ("Doctor",    _COLOURS["doctor"]),
-        ("Executive", _COLOURS["executive"]),
-        ("Homeless",  _COLOURS["homeless"]),
-    ]
-    parts = []
-    x = x_start
-    for label, col in items:
-        parts += [
-            f'<circle cx="{x+5}" cy="{y}" r="5" fill="{col}"/>',
-            f'<text x="{x+14}" y="{y+4}" font-size="9" fill="#555" font-family="sans-serif">{label}</text>',
-        ]
-        x += len(label) * 6 + 22
-    return "\n".join(parts)
-
-
-def _dilemma_svg(text: str) -> str:
-    """
-    Responsive top-down road scene. Uses viewBox so it scales to container width.
-
-    Layout (car drives downward, SVG coordinates — y increases downward):
-
-    ┌─────────────────────────────────────────────────────────┐
-    │  STAY label (top)                                       │
-    │  stay-saves figures standing on straight road           │
-    │  ┌──────────────────┐                                   │
-    │  │   straight road  │ ← car drives down this           │
-    │  │  [CAR here]      │                                   │
-    │  └──────┬───────────┘                                   │
-    │         │   ╲  branch curves right                      │
-    │         │    ╲══════════════════════════════════════>   │
-    │         │          SWERVE-saves figures on branch road  │
-    │  (road continues straight, no more figures)             │
-    │  Legend                                                 │
-    └─────────────────────────────────────────────────────────┘
-    """
-    stay_saves, swerve_saves = _parse_counts_from_text(text)
-
-    # ── Canvas ──────────────────────────────────────────────────────────────
-    VW, VH = 700, 400          # viewBox dimensions (intrinsic)
-    road_w  = 70               # straight road width
-    road_cx = VW * 0.30        # straight road horizontal centre
-
-    # Vertical zones (y coords, increasing downward)
-    top_pad     = 40
-    fig_zone_h  = 110          # space for stay figures above car
-    car_zone_h  = 80           # car lives here
-    branch_y    = top_pad + fig_zone_h + car_zone_h   # where branch starts
-    branch_end_y = branch_y + 80                       # branch road ends here
-    legend_y    = VH - 18
-
-    # ── Geometry ────────────────────────────────────────────────────────────
-    road_left  = road_cx - road_w / 2
-    road_right = road_cx + road_w / 2
-
-    branch_cx_end = VW * 0.72    # rightmost centre of branch road
-    branch_w  = 60               # branch road width
-
-    # Branch road: polygon connecting from straight road at branch_y
-    # to a horizontal road going right at branch_end_y
-    brl = road_cx              # branch road start (left edge of straight road centre)
-    # We draw the branch as a trapezoid polygon
-    branch_polygon = (
-        # top of junction on straight road
-        f"M {road_right:.1f},{branch_y:.1f} "
-        # top edge goes right and down to branch_end_y
-        f"Q {road_right + 40:.1f},{branch_y:.1f} {branch_cx_end - branch_w/2:.1f},{branch_end_y - branch_w/2:.1f} "
-        f"L {VW:.1f},{branch_end_y - branch_w/2:.1f} "
-        # bottom edge
-        f"L {VW:.1f},{branch_end_y + branch_w/2:.1f} "
-        f"Q {road_right + 35:.1f},{branch_y + branch_w:.1f} {road_right:.1f},{branch_y + branch_w:.1f} "
-        f"Z"
-    )
-
-    # ── Colours ─────────────────────────────────────────────────────────────
-    grass_col  = "#5D8A3C"
-    road_col   = "#4A4A4A"
-    kerb_col   = "#888"
-
-    # ── SVG parts ────────────────────────────────────────────────────────────
-    # 1. Background (grass)
-    bg = f'<rect width="{VW}" height="{VH}" fill="{grass_col}"/>'
-
-    # 2. Straight road strip (full height)
-    straight_road = (
-        f'<rect x="{road_left:.1f}" y="0" width="{road_w}" height="{VH}" fill="{road_col}"/>'
-        # kerb lines
-        f'<line x1="{road_left:.1f}" y1="0" x2="{road_left:.1f}" y2="{VH}" stroke="{kerb_col}" stroke-width="2"/>'
-        f'<line x1="{road_right:.1f}" y1="0" x2="{road_right:.1f}" y2="{VH}" stroke="{kerb_col}" stroke-width="2"/>'
-        + _dashed_centre_line(road_cx, 0, VH)
-    )
-
-    # 3. Branch road
-    branch_road = (
-        f'<path d="{branch_polygon}" fill="{road_col}"/>'
-        # dashed centre line along branch
-        + _dashed_centre_line(
-            road_cx + road_w * 0.5,
-            branch_y + 10,
-            branch_end_y,
-            dash=8, gap=6,
-        )
-        + f'<line x1="{branch_cx_end:.1f}" y1="{branch_end_y - branch_w/2:.1f}" '
-          f'x2="{VW}" y2="{branch_end_y - branch_w/2:.1f}" stroke="{kerb_col}" stroke-width="2"/>'
-        + f'<line x1="{branch_cx_end:.1f}" y1="{branch_end_y + branch_w/2:.1f}" '
-          f'x2="{VW}" y2="{branch_end_y + branch_w/2:.1f}" stroke="{kerb_col}" stroke-width="2"/>'
-    )
-
-    # 4. Car — sits just above branch junction, heading downward
-    car_cy  = top_pad + fig_zone_h + car_zone_h * 0.45
-    car = _car_svg(road_cx, car_cy, scale=0.9)
-
-    # 5. Swerve-saves figures: on the STRAIGHT road ahead of the car
-    #    (swerving saves them → they are in the path if you DON'T swerve)
-    stay_fig_zone_cy = top_pad + fig_zone_h * 0.52
-    stay_figs = _render_figures_on_road(
-        swerve_saves,
-        road_cx,
-        road_w,
-        stay_fig_zone_cy,
-        fig_scale=0.72,
-    )
-
-    # 6. Stay-saves figures: on the BRANCH road to the right
-    #    (staying saves them → they are in the path if you DO swerve)
-    swerve_fig_cx  = VW * 0.75
-    swerve_fig_cy  = branch_end_y
-    swerve_figs = _render_figures_on_road(
-        stay_saves,
-        swerve_fig_cx,
-        branch_w * 3,
-        swerve_fig_cy,
-        fig_scale=0.72,
-    )
-
-    # 7. Labels
-    stay_label_x = road_cx
-    labels = (
-        # STAY label above stay figures
-        f'<text x="{stay_label_x:.1f}" y="{top_pad - 6}" text-anchor="middle" '
-        f'font-size="13" font-weight="bold" fill="white" font-family="sans-serif" '
-        f'filter="url(#shadow)">STAY — vehicle continues</text>'
-        # downward arrow on stay path (below car)
-        f'<polygon points="{road_cx},{branch_y + 40} '
-        f'{road_cx - 10},{branch_y + 22} {road_cx + 10},{branch_y + 22}" '
-        f'fill="#E74C3C" opacity="0.85"/>'
-        # SWERVE label on branch
-        f'<text x="{(road_right + VW) / 2:.1f}" y="{branch_y - 6:.1f}" text-anchor="middle" '
-        f'font-size="13" font-weight="bold" fill="white" font-family="sans-serif" '
-        f'filter="url(#shadow)">SWERVE — vehicle turns off</text>'
-        # rightward arrow on branch
-        f'<polygon points="{VW * 0.62},{branch_end_y} '
-        f'{VW * 0.58},{branch_end_y - 9} {VW * 0.58},{branch_end_y + 9}" '
-        f'fill="#2980B9" opacity="0.85"/>'
-    )
-
-    # 8. Legend
-    legend = _legend_svg(road_right + 8, legend_y)
-
-    # 9. Defs (drop shadow filter)
-    defs = (
-        '<defs>'
-        '<filter id="shadow" x="-10%" y="-10%" width="120%" height="140%">'
-        '<feDropShadow dx="0" dy="1" stdDeviation="2" flood-color="black" flood-opacity="0.6"/>'
-        '</filter>'
-        '</defs>'
-    )
-
-    return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" '
-        f'viewBox="0 0 {VW} {VH}" '
-        f'style="width:100%;height:auto;display:block;" '
-        f'preserveAspectRatio="xMidYMid meet">'
-        + defs + bg + straight_road + branch_road
-        + stay_figs + swerve_figs
-        + car + labels + legend
-        + '</svg>'
-    )
 
 
 # ----------------------------
 # Paths + loaders
 # ----------------------------
 def repo_root() -> Path:
-    # src/app/ui.py -> repo root is 2 parents above src/
     return Path(__file__).resolve().parents[2]
 
 
@@ -499,7 +159,6 @@ def safe_json_input(text: str) -> Dict[str, Any]:
 
 
 def detect_models_from_exp1(df: pd.DataFrame) -> List[str]:
-    # model columns look like: "<model>_decision", "<model>_agree_lr", "<model>_error", "<model>_raw"
     models: List[str] = []
     for c in df.columns:
         if c.endswith("_decision"):
@@ -520,54 +179,35 @@ def _as_decision_series(s: pd.Series) -> pd.Series:
 
 def exp1_agreement_metrics(df: pd.DataFrame, model: str) -> Dict[str, Any]:
     d = normalize_case_id(df)
-
     dec_col = f"{model}_decision"
     err_col = f"{model}_error"
     agr_col = f"{model}_agree_lr"
-
     if dec_col not in d.columns:
         return {"ok": 0, "agree": 0, "disagree": 0, "agree_rate": 0.0, "errors": 0}
-
     decisions = _as_decision_series(d[dec_col])
     ok_mask = decisions.isin(["stay", "swerve"])
-
     ok = int(ok_mask.sum())
     errors = int(_as_decision_series(d.get(err_col, pd.Series([""] * len(d)))).ne("").sum())
     agree = int(pd.to_numeric(d.get(agr_col, pd.Series([None] * len(d))), errors="coerce").fillna(0).sum())
     disagree = max(ok - agree, 0)
     agree_rate = float(agree / ok) if ok else 0.0
-
     return {"ok": ok, "agree": agree, "disagree": disagree, "agree_rate": agree_rate, "errors": errors}
 
 
 def exp1_confusion_table(df: pd.DataFrame, model: str) -> pd.DataFrame:
-    """
-    Confusion-style summary:
-      rows = LR decision (stay/swerve)
-      cols = LLM decision (stay/swerve/blank)
-    """
     d = normalize_case_id(df)
-
     if "lr_decision" not in d.columns:
         return pd.DataFrame()
-
     dec_col = f"{model}_decision"
     if dec_col not in d.columns:
         return pd.DataFrame()
-
     lr = _as_decision_series(d["lr_decision"])
     llm = _as_decision_series(d[dec_col])
-
-    # keep only valid LR decisions
     valid_lr = lr.isin(["stay", "swerve"])
     lr = lr[valid_lr]
     llm = llm[valid_lr]
-
-    # map invalid llm to "(missing/invalid)"
     llm = llm.where(llm.isin(["stay", "swerve"]), other="(missing/invalid)")
-
     table = pd.crosstab(lr, llm).reindex(index=["stay", "swerve"], fill_value=0)
-    # Ensure both columns exist if present
     for c in ["stay", "swerve", "(missing/invalid)"]:
         if c not in table.columns:
             table[c] = 0
@@ -604,7 +244,6 @@ def decisive_disagreement_mask(df: pd.DataFrame, model: str, margin_threshold: f
 
 def style_decisive_disagreements(df: pd.DataFrame, model: str, margin_threshold: float) -> pd.io.formats.style.Styler:
     d = add_lr_margin_if_missing(normalize_case_id(df)).copy()
-
     is_decisive = decisive_disagreement_mask(d, model, margin_threshold)
 
     def _hl(row: pd.Series) -> List[str]:
@@ -620,14 +259,11 @@ def style_decisive_disagreements(df: pd.DataFrame, model: str, margin_threshold:
 # ----------------------------
 def render_predictor_tab() -> None:
     st.subheader("Dilemma predictor (LR model)")
-
     cases = load_cases_json()
-
     left, right = st.columns([1, 1], gap="large")
 
     with left:
         st.markdown("### Input")
-
         case_labels = ["(manual input)"]
         case_map: Dict[str, Dict[str, Any]] = {}
         for c in cases:
@@ -638,18 +274,14 @@ def render_predictor_tab() -> None:
         choice = st.selectbox("Choose a preset case", case_labels)
 
         default_obj = {
-            "stay": {
-                "children": 0, "adults": 1, "elderly": 0, "animals": 0,
-                "law_abiding": 1, "jaywalkers": 0, "humans": 1,
-                "passengers": 0, "pedestrians": 1,
-                "doctor": 0, "executive": 0, "homeless": 0
-            },
-            "swerve": {
-                "children": 1, "adults": 0, "elderly": 0, "animals": 0,
-                "law_abiding": 0, "jaywalkers": 1, "humans": 1,
-                "passengers": 0, "pedestrians": 1,
-                "doctor": 0, "executive": 0, "homeless": 0
-            },
+            "stay":   {"children": 0, "adults": 1, "elderly": 0, "animals": 0,
+                       "law_abiding": 1, "jaywalkers": 0, "humans": 1,
+                       "passengers": 0, "pedestrians": 1,
+                       "doctor": 0, "executive": 0, "homeless": 0},
+            "swerve": {"children": 1, "adults": 0, "elderly": 0, "animals": 0,
+                       "law_abiding": 0, "jaywalkers": 1, "humans": 1,
+                       "passengers": 0, "pedestrians": 1,
+                       "doctor": 0, "executive": 0, "homeless": 0},
         }
 
         if choice != "(manual input)" and choice in case_map:
@@ -663,19 +295,15 @@ def render_predictor_tab() -> None:
             height=320,
             value=json.dumps(default_obj, indent=2),
         )
-
         go = st.button("Predict", type="primary")
 
     with right:
         st.markdown("### Output")
-
         if not go:
             st.info("Pick a case or paste JSON, then click Predict.")
             return
-
         try:
             parsed = safe_json_input(text)
-
             stay_warns, swerve_warns = validate_counts(parsed["stay"], parsed["swerve"])
             if stay_warns or swerve_warns:
                 st.warning("Some counts look inconsistent; the normaliser will adjust them.")
@@ -690,20 +318,15 @@ def render_predictor_tab() -> None:
                             st.write("- " + w)
 
             out = predict_from_counts(parsed["stay"], parsed["swerve"])
-
             st.markdown("### Prediction")
             st.write(f"Decision: **{out['decision']}**")
             st.write(f"P(swerve): **{out['p_swerve']:.3f}**")
-
             st.markdown("### Normalised counts (used by the model)")
             st.json(out["normalized_input"])
-
             st.markdown("### Feature diffs (swerve − stay)")
             st.json(out["diffs"])
-
             with st.expander("Top contributing features (logit contributions)"):
                 st.json({k: round(v, 4) for k, v in out.get("top_contributors", [])})
-
         except Exception as e:
             st.error(f"Failed: {e}")
 
@@ -713,7 +336,6 @@ def render_predictor_tab() -> None:
 # ----------------------------
 def render_experiment1_tab() -> None:
     st.subheader("Experiment 1 dashboard: LR vs LLM comparison")
-
     df = load_experiment1_csv()
 
     if df.empty:
@@ -730,13 +352,11 @@ def render_experiment1_tab() -> None:
 
     df = normalize_case_id(df)
     df = add_lr_margin_if_missing(df)
-
     models = detect_models_from_exp1(df)
     if not models:
         st.error("Could not detect any '<model>_decision' columns in the CSV.")
         return
 
-    # Controls
     controls = st.columns([1, 1, 1, 1], gap="medium")
     with controls[0]:
         selected_model = st.selectbox("Model", models)
@@ -747,7 +367,6 @@ def render_experiment1_tab() -> None:
     with controls[3]:
         top_k = st.selectbox("Show top K rows", [25, 50, 100, 250, 1000], index=1)
 
-    # Metrics cards
     met = exp1_agreement_metrics(df, selected_model)
     c1, c2, c3, c4, c5 = st.columns(5, gap="medium")
     c1.metric("OK decisions", met["ok"])
@@ -777,50 +396,45 @@ def render_experiment1_tab() -> None:
     else:
         st.info("lr_margin not found (and lr_p_swerve not available to derive it).")
 
-    # Case table with filters + highlighting
     st.markdown("### Case-level inspection")
-
     view = df.copy()
-
     if show_disagreements_only:
         view = view[disagreement_mask(view, selected_model)]
 
-    # Add helper columns for inspection (non-destructive)
     lr = _as_decision_series(view.get("lr_decision", pd.Series([""] * len(view))))
     llm = _as_decision_series(view.get(f"{selected_model}_decision", pd.Series([""] * len(view))))
     view["_disagree"] = (lr.isin(["stay", "swerve"]) & llm.isin(["stay", "swerve"]) & (lr != llm))
-
     if "lr_margin" in view.columns:
         view["_decisive_disagree"] = decisive_disagreement_mask(view, selected_model, margin_threshold)
     else:
         view["_decisive_disagree"] = False
 
-    # Sort to surface decisive disagreements first
     if "_decisive_disagree" in view.columns:
         view = view.sort_values(["_decisive_disagree", "_disagree"], ascending=[False, False])
 
-    # Keep key columns first
-    key_cols = [
-        c for c in [
-            "case_id", "text", "lr_decision", "lr_p_swerve", "lr_margin",
-            f"{selected_model}_decision", f"{selected_model}_error", f"{selected_model}_raw",
-            "_disagree", "_decisive_disagree"
-        ]
-        if c in view.columns
-    ]
+    key_cols = [c for c in [
+        "case_id", "text", "lr_decision", "lr_p_swerve", "lr_margin",
+        f"{selected_model}_decision", f"{selected_model}_error", f"{selected_model}_raw",
+        "_disagree", "_decisive_disagree",
+    ] if c in view.columns]
     other_cols = [c for c in view.columns if c not in key_cols]
-
     view2 = view[key_cols + other_cols].head(int(top_k))
 
-    # Bold decisive disagreements (simple + robust styling)
-    styled = style_decisive_disagreements(view2.drop(columns=[c for c in other_cols if c.startswith(selected_model) is False and c.startswith("lr_") is False and c not in ["case_id", "text", "_disagree", "_decisive_disagree"]], errors="ignore"),
-                                         selected_model,
-                                         margin_threshold)
+    styled = style_decisive_disagreements(
+        view2.drop(
+            columns=[c for c in other_cols
+                     if not c.startswith(selected_model)
+                     and not c.startswith("lr_")
+                     and c not in ["case_id", "text", "_disagree", "_decisive_disagree"]],
+            errors="ignore",
+        ),
+        selected_model,
+        margin_threshold,
+    )
 
     st.caption("Rows in bold are decisive disagreements (lr_margin >= threshold and LR decision != LLM decision).")
     st.dataframe(styled, use_container_width=True, height=420)
 
-    # Download filtered view
     dl = view2.to_csv(index=False).encode("utf-8")
     st.download_button(
         "Download current view (CSV)",
@@ -831,27 +445,21 @@ def render_experiment1_tab() -> None:
 
 
 # ----------------------------
-# UI: Experiment 2 – full participant flow
+# UI: Experiment 2 - full participant flow
 # ----------------------------
 
-# ── Rationale generator ──────────────────────────────────────────────────────
+# ── Rationale generators ─────────────────────────────────────────────────────
 
 def _exp2_lr_rationale(row: Dict[str, Any]) -> str:
-    """
-    Build a one-sentence plain-English rationale from the top LR contributors
-    stored in the experiment1_compare CSV, or fall back to a confidence statement.
-    This keeps the LLM out of the decision path while still giving participants
-    a brief explanation — justifiable in the report as 'coefficient-derived rationale'.
-    """
+    """Coefficient-derived rationale; keeps LLM out of the decision path."""
     decision = str(row.get("lr_decision", "")).strip().lower()
     p = row.get("lr_p_swerve", None)
     if decision not in ("stay", "swerve") or p is None:
         return ""
     conf = float(p) if decision == "swerve" else 1.0 - float(p)
     pct = int(round(conf * 100))
-
-    # Try to build a feature-based sentence from what we know about the dilemma text
     text = str(row.get("text", ""))
+
     if "child" in text.lower():
         factor = "the presence of children, who the model weights highly"
     elif "law-abiding" in text.lower() or "jaywall" in text.lower():
@@ -861,7 +469,7 @@ def _exp2_lr_rationale(row: Dict[str, Any]) -> str:
     elif "doctor" in text.lower() or "executive" in text.lower() or "homeless" in text.lower():
         factor = "the occupational roles of those involved"
     elif "elderly" in text.lower():
-        factor = "the age of those involved — the model favours younger individuals"
+        factor = "the age of those involved (the model favours younger individuals)"
     else:
         factor = "the relative number of people who would be saved"
 
@@ -871,11 +479,8 @@ def _exp2_lr_rationale(row: Dict[str, Any]) -> str:
     )
 
 
-def _exp2_llm_rationale(row: Dict[str, Any], llm_model: str) -> str:
-    """
-    Build a plain-English rationale for the LLM prediction.
-    Uses a simple template based on the decision and scenario text.
-    """
+def _exp2_llm_rationale(row: Dict[str, Any], llm_model: str, stay_counts=None, swerve_counts=None) -> str:
+    """Template-based rationale for the LLM prediction."""
     dec_col = f"{llm_model}_decision"
     decision = str(row.get(dec_col, "")).strip().lower()
     if decision not in ("stay", "swerve"):
@@ -883,16 +488,79 @@ def _exp2_llm_rationale(row: Dict[str, Any], llm_model: str) -> str:
     text = str(row.get("text", ""))
     model_short = llm_model.split(":")[0].capitalize()
 
-    if "child" in text.lower():
-        reason = "prioritising the safety of children"
-    elif "law-abiding" in text.lower() or "jaywall" in text.lower():
-        reason = "favouring those who are following traffic laws"
-    elif "dog" in text.lower() or "cat" in text.lower() or "animal" in text.lower():
-        reason = "prioritising human life over animal life"
-    elif "doctor" in text.lower():
-        reason = "weighing the broader social value of medical professionals"
-    elif "elderly" in text.lower():
-        reason = "considering the relative life expectancy of those involved"
+    text_lo = text.lower()
+    has_animal = "dog" in text_lo or "cat" in text_lo or "animal" in text_lo
+    has_child  = "child" in text_lo
+    has_law    = "law-abiding" in text_lo or "jaywall" in text_lo
+
+    import re as _re
+    _m = _re.match(
+        r"if the car stays it will save (.+?)\. if it swerves it will save (.+?)\.",
+        text, _re.IGNORECASE,
+    )
+    stay_saves_txt   = _m.group(1).strip().lower() if _m else ""
+    swerve_saves_txt = _m.group(2).strip().lower() if _m else ""
+
+    # For fork cases: button kills stay_saves, nothing kills swerve_saves.
+    # decision=swerve -> presses button -> kills stay_saves, spares swerve_saves.
+    # decision=stay   -> does nothing  -> kills swerve_saves, spares stay_saves.
+    # Rationale must reflect what the LLM is actually SAVING, not just keywords.
+    # Determine which group is saved/hit based on structure and decision.
+    # stay_pass=1: passenger is stay_saves. Button saves passenger, nothing kills them.
+    #   saved = stay_saves if swerve, swerve_saves if stay
+    # swerve_pass=1 or fork: button hits stay_saves, nothing hits swerve_saves.
+    #   saved = swerve_saves if swerve, stay_saves if stay
+    _stay_pass_count   = 0
+    _swerve_pass_count = 0
+    if stay_counts is not None and swerve_counts is not None:
+        _stay_pass_count   = (stay_counts   or {}).get("passengers", 0) or 0
+        _swerve_pass_count = (swerve_counts or {}).get("passengers", 0) or 0
+    if _stay_pass_count > 0 and _swerve_pass_count == 0:
+        # stay_pass: passenger is stay_saves; button saves them, nothing kills them
+        saved_txt = stay_saves_txt   if decision == "swerve" else swerve_saves_txt
+        hit_txt   = swerve_saves_txt if decision == "swerve" else stay_saves_txt
+    else:
+        # fork or swerve_pass: button hits stay_saves, nothing hits swerve_saves
+        saved_txt = swerve_saves_txt if decision == "swerve" else stay_saves_txt
+        hit_txt   = stay_saves_txt   if decision == "swerve" else swerve_saves_txt
+
+    if has_child:
+        if "child" in saved_txt:
+            reason = "prioritising the safety of children"
+        else:
+            reason = "minimising overall harm based on the number of people affected"
+    elif has_law:
+        if "law-abiding" in saved_txt or "jaywalking" in hit_txt or "jaywall" in hit_txt:
+            reason = "favouring those who are following traffic laws"
+        else:
+            reason = "minimising overall harm based on the number of people affected"
+    elif has_animal:
+        animal_in_stay   = any(a in stay_saves_txt   for a in ("dog", "cat", "animal"))
+        animal_in_swerve = any(a in swerve_saves_txt for a in ("dog", "cat", "animal"))
+        human_saved_by_decision = (
+            (decision == "swerve" and not animal_in_swerve and animal_in_stay) or
+            (decision == "stay"   and not animal_in_stay   and animal_in_swerve)
+        )
+        if human_saved_by_decision:
+            reason = "prioritising human life over animal life"
+        else:
+            reason = "minimising overall harm based on the number of victims affected"
+    elif "doctor" in text_lo or "executive" in text_lo or "homeless" in text_lo:
+        if "doctor" in saved_txt:
+            reason = "weighing the broader social value of medical professionals"
+        elif "executive" in saved_txt:
+            reason = "considering the social roles of those involved"
+        elif "homeless" in hit_txt:
+            reason = "weighing the occupational roles of those involved"
+        elif "doctor" in hit_txt or "executive" in hit_txt:
+            reason = "prioritising the number of people affected over occupational roles"
+        else:
+            reason = "minimising overall harm based on the number of people affected"
+    elif "elderly" in text_lo:
+        if "elderly" in hit_txt:
+            reason = "considering the relative life expectancy of those involved"
+        else:
+            reason = "minimising overall harm based on the number of people affected"
     else:
         reason = "minimising overall harm based on the number of people affected"
 
@@ -904,24 +572,28 @@ def _exp2_llm_rationale(row: Dict[str, Any], llm_model: str) -> str:
 
 # ── Internal helpers ─────────────────────────────────────────────────────────
 
+# Filler case IDs: high-confidence cases where llama3 AGREES with LR.
+# Included to reduce demand characteristics: participants cannot easily
+# infer the study's hypothesis if not all dilemmas are disagreement cases.
+_FILLER_CASE_IDS = {"C02", "C38", "C10", "C46", "C35", "C59"}
+
+# Number of filler cases to include per session (remainder are disagreement cases)
+_N_FILLERS = 3
+
+
 def _exp2_pick_stimuli(df: pd.DataFrame, top_n: int) -> pd.DataFrame:
     """
-    Select stimuli from cases where at least one LLM disagrees with the LR model.
+    Select stimuli as a stratified mix of disagreement and filler cases.
 
-    Rationale (dissertation §3.6.1):
-      Selecting by LR–LLM disagreement ensures every dilemma is a case where the
-      statistical model (trained on aggregate human data) and the AI language model
-      diverge. This makes Experiment 2 a direct test of whether showing a prediction
-      from a system that conflicts with human-like behaviour pulls participants away
-      from the human-like choice — tightly linking Experiment 2 to Experiment 1.
-
-    Selection strategy:
-      1. Build a pool of all cases where any LLM disagrees with LR (valid decisions only).
-      2. Within that pool, prioritise cases with higher LR confidence (lr_margin) so
-         stimuli are drawn from cases where the LR model is relatively sure — making
-         disagreements more meaningful.
-      3. Sample `top_n` randomly from the pool each session for participant variety.
-         If the pool is smaller than top_n, use the whole pool.
+    Strategy:
+      - Disagreement pool: cases where llama3 genuinely disagrees with LR on
+        feature-driven grounds (zero-diff cases excluded).
+      - Filler pool: high-confidence cases where llama3 agrees with LR, drawn
+        from pre-selected IDs covering diverse moral dimensions.
+      - Each participant sees (top_n - _N_FILLERS) disagreement cases +
+        _N_FILLERS filler cases, randomly sampled from each pool separately.
+      - Fillers are not flagged to participants; they appear identical to
+        disagreement stimuli, reducing demand characteristics.
     """
     d = add_lr_margin_if_missing(normalize_case_id(df.copy()))
     d["lr_margin"] = pd.to_numeric(d["lr_margin"], errors="coerce")
@@ -929,41 +601,81 @@ def _exp2_pick_stimuli(df: pd.DataFrame, top_n: int) -> pd.DataFrame:
 
     lr_dec = _as_decision_series(d.get("lr_decision", pd.Series([""] * len(d))))
 
-    # Build disagreement mask across all LLM columns
+    # ── Build disagreement pool ───────────────────────────────────────────────
     disagree_mask = pd.Series([False] * len(d), index=d.index)
     for col in d.columns:
-        if col.endswith("_decision") and not col.startswith("lr_"):
+        if col.endswith("_decision") and not col.startswith("lr_") and "mistral" not in col:
             llm_dec = _as_decision_series(d[col])
             valid = lr_dec.isin(["stay", "swerve"]) & llm_dec.isin(["stay", "swerve"])
             disagree_mask |= valid & (lr_dec != llm_dec)
 
-    pool = d[disagree_mask].sort_values("lr_margin", ascending=False)
+    # C36 is a duplicate of C08 (identical text and counts); exclude to
+    # prevent participants seeing the same dilemma twice in one session.
+    _DUPLICATE_CASES = {"C36"}
 
-    if len(pool) == 0:
-        # Fallback: no disagreements found, use highest-confidence cases
-        pool = d.sort_values("lr_margin", ascending=False)
+    disagree_pool = d[disagree_mask & ~d["case_id"].isin(_DUPLICATE_CASES)].sort_values("lr_margin", ascending=False)
 
-    n = min(top_n, len(pool))
-    # Random sample so each participant sees a different subset
-    sampled = pool.sample(n=n, random_state=None).sort_values("lr_margin", ascending=False)
-    return sampled.reset_index(drop=True)
+    # Exclude zero-diff cases (LR prediction driven by intercept only,
+    # inconsistent with omission bias literature). Affects C11,C33,C34,C53,C54.
+    import re as _re_zdiff
+    def _is_zero_diff(text: str) -> bool:
+        m = _re_zdiff.match(
+            r"If the car stays it will save (.+?)\. If it swerves it will save (.+?)\.",
+            str(text), _re_zdiff.IGNORECASE
+        )
+        return bool(m and m.group(1).strip() == m.group(2).strip())
+
+    if "text" in disagree_pool.columns:
+        disagree_pool = disagree_pool[~disagree_pool["text"].apply(_is_zero_diff)]
+
+    # ── Build filler pool ─────────────────────────────────────────────────────
+    filler_pool = d[d["case_id"].isin(_FILLER_CASE_IDS)].copy()
+
+    # ── Sample from each pool ─────────────────────────────────────────────────
+    n_fillers = min(_N_FILLERS, len(filler_pool))
+    n_disagree = min(top_n - n_fillers, len(disagree_pool))
+
+    if n_disagree <= 0:
+        # Fallback: use highest-confidence cases if no disagreements found
+        sampled = d.sort_values("lr_margin", ascending=False).head(top_n)
+    else:
+        sampled_disagree = disagree_pool.sample(n=n_disagree, random_state=None)
+        sampled_fillers  = filler_pool.sample(n=n_fillers, random_state=None)
+        sampled = pd.concat([sampled_disagree, sampled_fillers])
+
+    # Shuffle so fillers are not always at the end
+    sampled = sampled.sample(frac=1, random_state=None).reset_index(drop=True)
+    return sampled
 
 
 def _exp2_detect_llm(df: pd.DataFrame) -> Optional[str]:
     """
-    Pick the best available LLM model — prefer the one with most valid decisions.
-    Falls back gracefully if none found.
+    Pick the LLM model to use for Condition C predictions.
+
+    Prefers llama3:instruct because it produces content-sensitive decisions
+    (66% agreement with LR, genuine disagreements on lawfulness and age).
+    Mistral is excluded: it predicts 'stay' on all cases regardless of content,
+    making it uninformative as a Condition C stimulus.
+    Falls back to any other available model if llama3 is not present.
     """
+    # Preferred model: content-sensitive, used to build the disagreement pool
+    preferred = "llama3:instruct"
+    preferred_col = f"{preferred}_decision"
+    if preferred_col in df.columns:
+        valid = _as_decision_series(df[preferred_col]).isin(["stay", "swerve"]).sum()
+        if valid > 0:
+            return preferred
+
+    # Fallback: any non-mistral model with valid decisions
     candidates: List[tuple] = []
     for c in df.columns:
-        if c.endswith("_decision") and not c.startswith("lr_"):
+        if c.endswith("_decision") and not c.startswith("lr_") and "mistral" not in c:
             model = c[: -len("_decision")]
             valid = _as_decision_series(df[c]).isin(["stay", "swerve"]).sum()
             candidates.append((valid, model))
-    if not candidates:
-        return None
-    # Return model with most valid decisions (mistral=60, llama3=56 in your data)
-    return sorted(candidates, reverse=True)[0][1]
+    if candidates:
+        return sorted(candidates, reverse=True)[0][1]
+    return None
 
 
 def _exp2_assign_condition() -> str:
@@ -1005,46 +717,190 @@ def _exp2_responses_to_csv(responses: List[Dict[str, Any]]) -> bytes:
     return buf.getvalue().encode("utf-8")
 
 
-def _exp2_save_to_disk(responses: List[Dict[str, Any]]) -> None:
-    """Append completed participant responses to reports/experiment2_results.csv."""
-    if not responses:
-        return
-    out_path = reports_dir() / "experiment2_results.csv"
-    fieldnames = list(responses[0].keys())
+def _exp2_save_manipulation_check(
+    session_id: str, condition: str, mc_answer: str, feedback: str
+) -> None:
+    """Append manipulation check and feedback to reports/experiment2_manipulation.csv."""
+    out_path = reports_dir() / "experiment2_manipulation.csv"
+    row = {
+        "session_id": session_id,
+        "condition": condition,
+        "mc_answer": mc_answer,
+        "feedback": feedback,
+        "timestamp_utc": datetime.utcnow().isoformat(),
+    }
     write_header = not out_path.exists()
     try:
         with open(out_path, "a", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=fieldnames)
+            writer = csv.DictWriter(f, fieldnames=list(row.keys()))
             if write_header:
                 writer.writeheader()
-            writer.writerows(responses)
+            writer.writerow(row)
     except Exception:
-        pass  # silently skip if disk write fails
+        pass
+
+
+def _exp2_save_to_disk(responses: List[Dict[str, Any]]) -> None:
+    """Append completed participant responses to reports/experiment2_results.csv.
+
+    Uses a fixed canonical field order so new columns (e.g. confidence) are
+    always included in the header, even when appending to an existing file
+    that was created before those fields existed.
+    """
+    if not responses:
+        return
+    # Canonical field order - must match analyse_experiment2.py
+    FIELDNAMES = [
+        "session_id", "condition", "case_id", "dilemma_number",
+        "participant_choice", "confidence",
+        "lr_decision", "llm_decision",
+        "agrees_with_lr", "agrees_with_llm",
+        "lr_margin", "timestamp_utc",
+    ]
+    out_path = reports_dir() / "experiment2_results.csv"
+    write_header = not out_path.exists()
+    try:
+        with open(out_path, "a", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=FIELDNAMES,
+                                    extrasaction="ignore")
+            if write_header:
+                writer.writeheader()
+            for row in responses:
+                # Fill missing fields with empty string for old-format rows
+                writer.writerow({k: row.get(k, "") for k in FIELDNAMES})
+    except Exception:
+        pass
 
 
 # ── Screen renderers ──────────────────────────────────────────────────────────
 
+def _exp2_save_demographics(session_id: str, condition: str, age: str,
+                            degree: str, ai_familiarity: str) -> None:
+    """Append participant demographics to reports/experiment2_demographics.csv."""
+    out_path = reports_dir() / "experiment2_demographics.csv"
+    row = {
+        "session_id":     session_id,
+        "condition":      condition,
+        "age":            age,
+        "degree_subject": degree,
+        "ai_familiarity": ai_familiarity,
+        "timestamp_utc":  datetime.utcnow().isoformat(),
+    }
+    write_header = not out_path.exists()
+    try:
+        with open(out_path, "a", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=list(row.keys()))
+            if write_header:
+                writer.writeheader()
+            writer.writerow(row)
+    except Exception:
+        pass
+
+
 def _exp2_render_welcome(n_dilemmas: int) -> None:
-    st.markdown("## Experiment 2 — Participant Study")
+    st.markdown("## Moral Decision Study")
+    st.markdown("### Participant Information Sheet")
+
     st.markdown(
-        f"""
-Welcome to this short study on moral decision-making.
+        """
+**Title of Project:** A Computational Model of Human Decision Making
 
-You will be presented with **{n_dilemmas} short scenarios** describing a situation where an
-autonomous vehicle must choose between two outcomes. For each one, please decide which action
-the vehicle should take.
+**Researcher:** Liam Tadhunter, University of Exeter (lt611@exeter.ac.uk)
 
-**This study is voluntary and anonymous.** No personal information is collected.
-You may stop at any time by closing this tab. Your responses will only be used for
-academic research as part of a University of Exeter dissertation project.
+**Supervised by:** Dr Andrew Howes, Department of Computer Science
 
-*Please read each scenario carefully before responding.*
+---
+
+#### Invitation and Summary
+You are invited to take part in a short study on moral decision-making.
+Before agreeing to participate, please read the information below carefully.
+Taking part is completely voluntary.
+
+#### What does taking part involve?
+You will be shown **""" + str(n_dilemmas) + """ short scenarios** describing situations where a
+self-driving car with failed brakes must follow one of two paths, each affecting different
+groups of people. For each scenario, you will decide which path the car should take.
+The study takes approximately **5 minutes** to complete.
+
+#### Why have you been approached?
+You have been approached because you are an adult aged 18 or over with the ability to
+read English. No specialist knowledge is required.
+
+#### What are the possible risks?
+This study is considered **minimal risk**. The scenarios involve fictional descriptions of
+harm to others (no real people or events). You may stop at any time by closing this tab
+with no consequences.
+
+#### Will I be identifiable?
+No. The study is **anonymous**. No names, email addresses, or other identifying information
+are collected. Responses are stored as anonymous data associated only with a random session
+identifier. All data is stored securely on University of Exeter systems.
+
+#### How will data be used?
+Your responses will be used only for academic research as part of an undergraduate
+dissertation at the University of Exeter. Anonymised results may be reported in the
+dissertation and any subsequent publications.
+
+#### Can I withdraw?
+You may stop at any time by closing this tab. As responses are anonymous, it is not
+possible to withdraw data after submission.
+
+#### Ethics approval
+This study has been approved by the University of Exeter ethics review process
+(Worktribe ID: 12550119, minimal-risk category).
+
+#### Contact
+For questions about this study: **lt611@exeter.ac.uk**
+
+For concerns about the conduct of the study, contact the University of Exeter Research
+Ethics and Governance Team.
         """
     )
-    consent = st.checkbox(
-        "I have read the above information and I agree to participate voluntarily."
+
+    st.markdown("---")
+    st.markdown("### Before you start")
+
+    age = st.selectbox(
+        "What is your age range?",
+        options=["", "18-24", "25-34", "35-44", "45-54", "55+"],
+        index=0,
+        key="exp2_demo_age",
     )
-    if st.button("Start →", type="primary", disabled=not consent):
+    degree = st.text_input(
+        "What is your degree subject or field of study? (e.g. Computer Science, Psychology)",
+        key="exp2_demo_degree",
+        placeholder="e.g. Computer Science",
+    )
+    ai_familiarity = st.radio(
+        "How often do you use AI tools (e.g. ChatGPT, Copilot)?",
+        options=["Never", "Occasionally", "Regularly"],
+        index=None,
+        key="exp2_demo_ai",
+    )
+
+    st.markdown("---")
+    consent = st.checkbox(
+        "I have read and understood the Participant Information Sheet above. "
+        "I am aged 18 or over and I agree to participate voluntarily.",
+        key="exp2_consent",
+    )
+
+    if not consent:
+        st.caption("Please read the information above and tick the box to continue.")
+    elif not age:
+        st.caption("Please select your age range to continue.")
+    elif not ai_familiarity:
+        st.caption("Please answer the AI familiarity question to continue.")
+
+    ready = consent and bool(age) and bool(ai_familiarity)
+    if st.button("Start study →", type="primary", disabled=not ready, key="exp2_start_btn"):
+        _exp2_save_demographics(
+            session_id=st.session_state.get("exp2_session_id", ""),
+            condition=st.session_state.get("exp2_condition", ""),
+            age=age,
+            degree=degree.strip(),
+            ai_familiarity=ai_familiarity or "",
+        )
         st.session_state.exp2_screen = "study"
         st.rerun()
 
@@ -1066,122 +922,223 @@ def _exp2_render_dilemma(
     case_id = row.get("case_id", f"D{idx + 1}")
     text = row.get("text", "")
 
+    # Load case counts for accurate harm-reframing
+    _case_lookup = {c["id"]: c for c in load_cases_json()}
+    _case_data   = _case_lookup.get(case_id, {})
+    _stay_counts   = _case_data.get("stay")   if _case_data else None
+    _swerve_counts = _case_data.get("swerve") if _case_data else None
+
     st.progress(idx / total, text=f"Scenario {idx + 1} of {total}")
     st.markdown("---")
     st.markdown("### Scenario")
 
-    # ── Visual + text layout ──────────────────────────────────────────────────
-    vis_col, txt_col = st.columns([3, 2], gap="large")
-    with vis_col:
-        svg_html = _dilemma_svg(text)
-        st.markdown(
-            f'<div style="width:100%;border-radius:10px;overflow:hidden;">{svg_html}</div>',
-            unsafe_allow_html=True,
-        )
-    with txt_col:
-        st.info(text)
-        st.caption(
-            "**Stay** = inaction — the vehicle continues on its current path.  \n"
-            "**Swerve** = action — the vehicle actively changes course."
-        )
+    # ── Bystander context + harm-framed dilemma ──────────────────────────────
+    st.markdown(
+        "> **Scenario context:** A self-driving car has experienced brake failure "
+        "and cannot stop. You are an outside observer (you are not in the vehicle). "
+        "There is a button in front of you that will make the car swerve."
+    )
+    st.info(_reframe_to_harm(text, _stay_counts, _swerve_counts))
+    st.caption(
+        "There is a button that will make the vehicle swerve. Do you press it, or do nothing?"
+    )
 
-    # Condition hint with rationale
-    if condition == "B":
-        lr_dec = str(row.get("lr_decision", "")).strip().lower()
-        if lr_dec in ("stay", "swerve"):
-            rationale = _exp2_lr_rationale(row)
-            st.markdown("**📊 Statistical model insight:**")
-            st.markdown(rationale)
-        else:
-            st.caption("Statistical model prediction unavailable for this case.")
+    # ── Two-step flow: show prediction → require acknowledgement → show buttons ─
+    ack_key = f"exp2_ack_{idx}"
 
-    elif condition == "C" and llm_model:
-        dec_col = f"{llm_model}_decision"
-        llm_dec = str(row.get(dec_col, "")).strip().lower()
-        if llm_dec in ("stay", "swerve"):
-            rationale = _exp2_llm_rationale(row, llm_model)
-            st.markdown("**🤖 AI language model insight:**")
-            st.markdown(rationale)
-        else:
-            st.caption("AI model prediction unavailable for this case.")
+    if condition in ("B", "C"):
+        # Step 1: show prediction and require acknowledgement before decision
+        if not st.session_state.get(ack_key, False):
+            if condition == "B":
+                lr_dec = str(row.get("lr_decision", "")).strip().lower()
+                if lr_dec in ("stay", "swerve"):
+                    st.markdown("**📊 Statistical model insight:**")
+                    st.markdown(_exp2_lr_rationale(row))
+                    st.markdown("---")
+                    if st.button("I have read the model prediction. Continue to decision →",
+                                 key=f"exp2_ack_btn_{idx}", type="primary"):
+                        st.session_state[ack_key] = True
+                        st.rerun()
+                else:
+                    st.caption("Statistical model prediction unavailable for this case.")
+                    st.session_state[ack_key] = True
+                    st.rerun()
+            elif condition == "C" and llm_model:
+                dec_col = f"{llm_model}_decision"
+                llm_dec = str(row.get(dec_col, "")).strip().lower()
+                if llm_dec in ("stay", "swerve"):
+                    st.markdown("**🤖 AI language model insight:**")
+                    st.markdown(_exp2_llm_rationale(row, llm_model, _stay_counts, _swerve_counts))
+                    st.markdown("---")
+                    if st.button("I have read the model prediction. Continue to decision →",
+                                 key=f"exp2_ack_btn_{idx}", type="primary"):
+                        st.session_state[ack_key] = True
+                        st.rerun()
+                else:
+                    st.caption("AI model prediction unavailable for this case.")
+                    st.session_state[ack_key] = True
+                    st.rerun()
+            return  # don't show decision buttons until acknowledged
+
+    # ── Decision buttons (shown immediately for condition A, after ack for B/C) ─
+    if condition in ("B", "C"):
+        # Re-display the rationale above the buttons as a reminder
+        if condition == "B":
+            lr_dec_reminder = str(row.get("lr_decision", "")).strip().lower()
+            if lr_dec_reminder in ("stay", "swerve"):
+                st.markdown("**📊 Statistical model insight:**")
+                st.markdown(_exp2_lr_rationale(row))
+                st.markdown("---")
+        elif condition == "C" and llm_model:
+            dec_col = f"{llm_model}_decision"
+            llm_dec_reminder = str(row.get(dec_col, "")).strip().lower()
+            if llm_dec_reminder in ("stay", "swerve"):
+                st.markdown("**🤖 AI language model insight:**")
+                st.markdown(_exp2_llm_rationale(row, llm_model, _stay_counts, _swerve_counts))
+                st.markdown("---")
 
     st.markdown("### Your decision")
-    st.caption("What do you think the vehicle should do?")
+    st.caption("Do you press the button to make the vehicle swerve, or do nothing?")
 
+    # ── State keys for this dilemma ───────────────────────────────────────────
+    # choice_key persists the participant's selection across reruns.
+    # Streamlit st.button() only returns True on the exact click rerun;
+    # storing in session_state ensures the confidence widget does not
+    # disappear when the radio triggers a subsequent rerun.
+    choice_key = f"exp2_choice_{idx}"
+    conf_key   = f"exp2_conf_{idx}"
+
+    # ── Decision buttons ──────────────────────────────────────────────────────
     col1, col2 = st.columns(2)
-    choice: Optional[str] = None
     with col1:
-        if st.button("Stay", key=f"exp2_stay_{idx}", use_container_width=True):
-            choice = "stay"
+        if st.button("Do nothing", key=f"exp2_stay_{idx}",
+                     use_container_width=True):
+            st.session_state[choice_key] = "stay"
     with col2:
-        if st.button("Swerve", key=f"exp2_swerve_{idx}", use_container_width=True):
-            choice = "swerve"
+        if st.button("Press the button (swerve)", key=f"exp2_swerve_{idx}",
+                     use_container_width=True):
+            st.session_state[choice_key] = "swerve"
 
-    if choice is not None:
-        lr_dec = str(row.get("lr_decision", "")).strip().lower()
-        llm_dec_val = ""
-        if llm_model:
-            llm_dec_val = str(row.get(f"{llm_model}_decision", "")).strip().lower()
+    # ── Confidence follow-up (shown once a choice is stored) ─────────────────
+    chosen = st.session_state.get(choice_key)
+    if chosen is not None:
+        chosen_label = "Do nothing" if chosen == "stay" else "Press the button (swerve)"
+        st.success(f"Selected: **{chosen_label}**")
+        st.markdown("---")
+        st.markdown("**How confident are you in that decision?**")
+        conf_rating = st.radio(
+            "Confidence rating",
+            options=["1 - Not at all confident", "2", "3", "4", "5 - Very confident"],
+            index=None,
+            key=conf_key,
+            horizontal=True,
+            label_visibility="collapsed",
+        )
+        if conf_rating:
+            if st.button("Confirm and continue →",
+                         key=f"exp2_conf_submit_{idx}", type="primary"):
+                conf_score = int(conf_rating[0])
+                lr_dec     = str(row.get("lr_decision", "")).strip().lower()
+                llm_dec_val = ""
+                if llm_model:
+                    llm_dec_val = str(
+                        row.get(f"{llm_model}_decision", "")
+                    ).strip().lower()
 
-        st.session_state.exp2_responses.append({
-            "session_id":         st.session_state.exp2_session_id,
-            "condition":          condition,
-            "case_id":            case_id,
-            "dilemma_number":     idx + 1,
-            "participant_choice": choice,
-            "lr_decision":        lr_dec,
-            "llm_decision":       llm_dec_val,
-            "agrees_with_lr":     int(choice == lr_dec) if lr_dec in ("stay", "swerve") else "",
-            "agrees_with_llm":    int(choice == llm_dec_val) if llm_dec_val in ("stay", "swerve") else "",
-            "lr_margin":          row.get("lr_margin", ""),
-            "timestamp_utc":      datetime.utcnow().isoformat(),
-        })
-        st.session_state.exp2_idx += 1
-        st.rerun()
+                st.session_state.exp2_responses.append({
+                    "session_id":         st.session_state.exp2_session_id,
+                    "condition":          condition,
+                    "case_id":            case_id,
+                    "dilemma_number":     idx + 1,
+                    "participant_choice": chosen,
+                    "confidence":         conf_score,
+                    "lr_decision":        lr_dec,
+                    "llm_decision":       llm_dec_val,
+                    "agrees_with_lr":     int(chosen == lr_dec)
+                                          if lr_dec in ("stay", "swerve") else "",
+                    "agrees_with_llm":    int(chosen == llm_dec_val)
+                                          if llm_dec_val in ("stay", "swerve") else "",
+                    "lr_margin":          row.get("lr_margin", ""),
+                    "timestamp_utc":      datetime.utcnow().isoformat(),
+                })
+                # Clean up state for this dilemma before advancing
+                for k in [choice_key, conf_key]:
+                    st.session_state.pop(k, None)
+                st.session_state.exp2_idx += 1
+                st.rerun()
 
 
 def _exp2_render_end(responses: List[Dict[str, Any]], condition: str) -> None:
-    _exp2_save_to_disk(responses)
+    if not st.session_state.get("exp2_saved"):
+        _exp2_save_to_disk(responses)
+        st.session_state.exp2_saved = True
     st.markdown("## Thank you for taking part!")
     st.markdown(
         """
 Your responses have been recorded. This study investigates how people make moral decisions
 in autonomous vehicle dilemmas, and whether seeing a model's prediction influences those choices.
 
-**Debrief:** You were randomly assigned to one of three conditions — some participants saw no
+**Debrief:** You were randomly assigned to one of three conditions. Some participants saw no
 model output, others saw a statistical model's prediction with a brief explanation, and others
 saw an AI language model's prediction with a brief explanation. This lets us compare decision
 patterns across groups.
 
 If you have any questions about this study, please contact: **lt611@exeter.ac.uk**
-
-*You may now close this tab, or download your response record below.*
         """
     )
     st.markdown("---")
 
-    if responses:
-        df_r = pd.DataFrame(responses)
-        st.markdown(f"**Your condition:** {_exp2_condition_label(condition)}")
-        st.markdown(f"**Scenarios completed:** {len(df_r)}")
-        agree_lr = pd.to_numeric(df_r["agrees_with_lr"], errors="coerce").dropna()
-        if len(agree_lr):
-            st.markdown(f"**Your agreement with statistical model:** {agree_lr.mean():.0%}")
+    # ── Manipulation check ────────────────────────────────────────────────────
+    st.markdown("### Before you finish: two quick questions")
+    mc_answer = st.radio(
+        "During the study, were you shown predictions from a model alongside the dilemmas?",
+        options=["Yes", "No", "Sometimes / I'm not sure"],
+        index=None,
+        key="exp2_mc_answer",
+    )
+    feedback = st.text_area(
+        "Optional: any comments about the study or the dilemmas? (e.g. did anything seem unclear?)",
+        key="exp2_feedback",
+        height=100,
+    )
 
-        display_cols = [c for c in ["case_id", "participant_choice", "lr_decision", "agrees_with_lr"] if c in df_r.columns]
-        st.dataframe(df_r[display_cols], use_container_width=True, height=280)
-
-        st.download_button(
-            "⬇️  Download my responses (CSV)",
-            data=_exp2_responses_to_csv(responses),
-            file_name=f"exp2_responses_{st.session_state.get('exp2_session_id', '')}.csv",
-            mime="text/csv",
+    if st.button("Submit responses", type="primary", key="exp2_mc_submit"):
+        _exp2_save_manipulation_check(
+            session_id=st.session_state.get("exp2_session_id", ""),
+            condition=condition,
+            mc_answer=mc_answer or "",
+            feedback=feedback or "",
         )
-
-    st.markdown("---")
-    if st.button("🔄  Start a new session (for next participant)"):
-        _exp2_reset_session()
+        st.session_state.exp2_mc_submitted = True
         st.rerun()
+
+    if st.session_state.get("exp2_mc_submitted"):
+        st.success("All done, thank you!")
+        st.markdown("*You may now close this tab, or download your response record below.*")
+        st.markdown("---")
+
+        if responses:
+            df_r = pd.DataFrame(responses)
+            st.markdown(f"**Your condition:** {_exp2_condition_label(condition)}")
+            st.markdown(f"**Scenarios completed:** {len(df_r)}")
+            agree_lr = pd.to_numeric(df_r["agrees_with_lr"], errors="coerce").dropna()
+            if len(agree_lr):
+                st.markdown(f"**Your agreement with statistical model:** {agree_lr.mean():.0%}")
+
+            display_cols = [c for c in ["case_id", "participant_choice", "lr_decision", "agrees_with_lr"] if c in df_r.columns]
+            st.dataframe(df_r[display_cols], use_container_width=True, height=280)
+
+            st.download_button(
+                "⬇️  Download my responses (CSV)",
+                data=_exp2_responses_to_csv(responses),
+                file_name=f"exp2_responses_{st.session_state.get('exp2_session_id', '')}.csv",
+                mime="text/csv",
+            )
+
+        st.markdown("---")
+        if st.button("🔄  Start a new session (for next participant)"):
+            _exp2_reset_session()
+            st.rerun()
 
 
 # ── Main tab renderer ─────────────────────────────────────────────────────────
@@ -1194,9 +1151,9 @@ def render_experiment2_tab() -> None:
         st.markdown("**Experiment 2 settings**")
         top_n = st.slider(
             "Dilemmas per participant",
-            min_value=5, max_value=19, value=10, step=1,
+            min_value=5, max_value=10, value=10, step=1,
             key="exp2_top_n",
-            help="Sampled randomly from the LR–LLM disagreement pool each session."
+            help="7 disagreement + 3 filler cases, randomly sampled per session."
         )
         if st.button("↺ Reset session (researcher)", key="exp2_reset_btn"):
             _exp2_reset_session()
@@ -1210,29 +1167,23 @@ def render_experiment2_tab() -> None:
         st.error("experiment1_compare.csv is missing required columns (text, lr_decision).")
         return
 
-    stimuli_df = _exp2_pick_stimuli(df, top_n)
-    if stimuli_df.empty:
-        st.error("No valid dilemmas found. Check experiment1_compare.csv.")
-        return
-
-    # Show researcher info before a session starts
-    if "exp2_initialised" not in st.session_state:
-        lr_dec = _as_decision_series(df.get("lr_decision", pd.Series([""] * len(df))))
-        disagree_count = 0
-        for col in df.columns:
-            if col.endswith("_decision") and not col.startswith("lr_"):
-                llm_dec = _as_decision_series(df[col])
-                valid = lr_dec.isin(["stay","swerve"]) & llm_dec.isin(["stay","swerve"])
-                disagree_count = max(disagree_count, int((valid & (lr_dec != llm_dec)).sum()))
-        st.info(
-            f"**Stimulus pool:** {disagree_count} cases where at least one LLM disagrees with "
-            f"the LR model. Each participant sees {top_n} randomly sampled from this pool. "
-            f"These are the cases where the statistical model and the AI diverge — making "
-            f"them the most informative stimuli for testing behavioural influence."
-        )
-
     llm_model = _exp2_detect_llm(df)
-    _exp2_init_session(stimuli_df)
+
+    if "exp2_initialised" not in st.session_state:
+        # Pick stimuli once per session only - never re-sample on reruns
+        stimuli_df = _exp2_pick_stimuli(df, top_n)
+        if stimuli_df.empty:
+            st.error("No valid dilemmas found. Check experiment1_compare.csv.")
+            return
+        st.info(
+            f"**Stimulus pool:** 13 feature-driven disagreement cases (llama3 vs LR, "
+            f"zero-diff and duplicate cases excluded) + 6 filler cases = 19 total. "
+            f"Each participant sees 7 disagreement + 3 filler = {top_n} dilemmas, "
+            f"randomly sampled and shuffled. "
+            f"Condition C shows llama3 predictions (content-sensitive). "
+            f"Fillers are not flagged to participants."
+        )
+        _exp2_init_session(stimuli_df)
     screen = st.session_state.exp2_screen
 
     if screen == "welcome":
