@@ -1,9 +1,8 @@
-Experiment 2 — Exclusion Audit Log
+Experiment 2 - Exclusion Audit Log
 ========================================
 
-Raw rows:                      210
+Raw rows:                      230
 Duplicate rows removed:        0
-  (session [session-id] written twice — UI bug, now fixed)
 
 Pre-fix C session excluded:    0 rows
   (session [session-id]: used mistral not llama3)
@@ -11,5 +10,11 @@ Pre-fix C session excluded:    0 rows
 Zero-diff responses excluded:  0 rows
   (cases ['C11', 'C33', 'C34', 'C53', 'C54']: LR prediction intercept-only)
 
-Clean rows for analysis:       210
-Clean sessions:                21
+Manipulation check excluded:   50 rows
+  (sessions before MC filter:  23)
+  (sessions after MC filter:   18)
+  Condition A: retained regardless (expected answer 'No')
+  Conditions B/C: excluded if mc_answer != 'Yes'
+
+Clean rows for analysis:       180
+Clean sessions:                18

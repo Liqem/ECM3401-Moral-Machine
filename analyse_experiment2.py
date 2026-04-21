@@ -11,8 +11,7 @@ dissertation, making all reported results independently verifiable.
 
 Exclusions (documented)
 -----------------------
-1. Duplicate responses: session [session-id] was written twice due to
-   a UI bug (now fixed).  Deduplicated by keeping the first occurrence of
+1. Duplicate responses: deduplicated by keeping the first occurrence of
    each (session_id, dilemma_number) pair.
 
 2. Pre-fix Condition C session ([session-id]): collected before the
@@ -22,9 +21,14 @@ Exclusions (documented)
 
 3. Zero-diff dilemma responses: cases C11, C33, C34, C53, C54 have all
    feature differences equal to zero, so the LR prediction is driven
-   entirely by the model intercept (positive bias toward swerve) rather
-   than any moral feature.  Individual responses to these cases are
-   excluded; the sessions themselves are retained.
+   entirely by the model intercept rather than any moral feature.
+   Individual responses to these cases are excluded.
+
+4. Manipulation check failures: Condition A participants are expected to
+   answer "No" (no prediction shown) and are retained regardless.
+   Conditions B and C participants are expected to answer "Yes"; those
+   who answered "No", "Sometimes / I'm not sure", or left it blank
+   are excluded from analysis.
 
 Usage
 -----
@@ -32,11 +36,11 @@ Usage
 
 Outputs
 -------
-    reports/exp2_session_summary.csv    - per-session agreement rates
-    reports/exp2_condition_summary.csv  - condition-level statistics
-    reports/exp2_statistics.json        - Fisher's exact test results
-    reports/exp2_agreement_plot.png     - bar chart with individual points
-    reports/exp2_exclusion_log.txt      - audit trail of exclusions
+    reports/experiment2_session_summary.csv    - per-session agreement rates
+    reports/experiment2_condition_summary.csv  - condition-level statistics
+    reports/experiment2_statistics.json        - Fisher's exact test results
+    reports/experiment2_agreement_plot.png     - bar chart with individual points
+    reports/experiment2_exclusion_log.txt      - audit trail of exclusions
 """
 
 from __future__ import annotations
@@ -94,7 +98,6 @@ def load_and_clean(path: Path) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
     n_prefix = int(pre_fix_mask.sum())
 
     # -- Exclusion 3: zero-diff case responses --------------------------------
-    # Applied only to sessions OTHER than the pre-fix C (already excluded)
     remaining = dedup[~pre_fix_mask]
     zero_mask = remaining["case_id"].isin(ZERO_DIFF_CASES)
     n_zerodiff = int(zero_mask.sum())
@@ -104,14 +107,49 @@ def load_and_clean(path: Path) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
         clean["agrees_with_lr"], errors="coerce"
     )
 
+    # -- Exclusion 4: manipulation check failures ----------------------------
+    n_before_mc = len(clean)
+    sessions_before_mc = int(clean["session_id"].nunique())
+    if MANIP_PATH.exists():
+        mc = pd.read_csv(MANIP_PATH).drop_duplicates("session_id")
+        # Condition A: expected answer is "No" (no prediction shown).
+        # Retain all Condition A participants regardless of MC answer.
+        # Conditions B/C: expected answer is "Yes".
+        # Exclude if answered "No", "Sometimes / I'm not sure", or blank.
+        mc_pass = set(
+            mc[
+                (mc["condition"] == "A")
+                | ((mc["condition"].isin(["B", "C"])) & (mc["mc_answer"] == "Yes"))
+            ]["session_id"]
+        )
+        # Also retain sessions that have no MC record (pre-MC-addition sessions)
+        # but only for Condition A
+        all_session_ids = set(clean["session_id"].unique())
+        mc_recorded = set(mc["session_id"].unique())
+        no_mc_record = all_session_ids - mc_recorded
+        # For sessions with no MC record, check their condition
+        no_mc_cond_a = set(
+            clean[
+                (clean["session_id"].isin(no_mc_record))
+                & (clean["condition"] == "A")
+            ]["session_id"].unique()
+        )
+        keep_ids = mc_pass | no_mc_cond_a
+        clean = clean[clean["session_id"].isin(keep_ids)].copy()
+
+    n_mc_excluded = n_before_mc - len(clean)
+    sessions_after_mc = int(clean["session_id"].nunique())
+
     log = {
-        "n_raw":            n_raw,
-        "n_duplicate_rows": n_dedup,
-        "n_prefix_rows":    n_prefix,
-        "n_zerodiff_rows":  n_zerodiff,
-        "n_clean":          len(clean),
-        "sessions_raw":     int(raw["session_id"].nunique()),
-        "sessions_clean":   int(clean["session_id"].nunique()),
+        "n_raw":              n_raw,
+        "n_duplicate_rows":   n_dedup,
+        "n_prefix_rows":      n_prefix,
+        "n_zerodiff_rows":    n_zerodiff,
+        "n_mc_excluded_rows": n_mc_excluded,
+        "sessions_before_mc": sessions_before_mc,
+        "sessions_after_mc":  sessions_after_mc,
+        "n_clean":            len(clean),
+        "sessions_clean":     sessions_after_mc,
     }
 
     return dedup, clean, log
@@ -146,13 +184,13 @@ def condition_summary(sess: pd.DataFrame) -> pd.DataFrame:
     for cond, grp in sess.groupby("condition"):
         rates = grp["rate"].dropna()
         rows.append({
-            "condition":    cond,
-            "label":        CONDITION_LABELS.get(cond, cond),
+            "condition":      cond,
+            "label":          CONDITION_LABELS.get(cond, cond),
             "N_participants": len(rates),
             "mean_agreement": round(rates.mean(), 4),
-            "sd":           round(rates.std(ddof=1), 4) if len(rates) > 1 else float("nan"),
-            "min":          round(rates.min(), 4),
-            "max":          round(rates.max(), 4),
+            "sd":             round(rates.std(ddof=1), 4) if len(rates) > 1 else float("nan"),
+            "min":            round(rates.min(), 4),
+            "max":            round(rates.max(), 4),
         })
     return pd.DataFrame(rows).sort_values("condition")
 
@@ -166,9 +204,6 @@ def run_statistics(clean: pd.DataFrame,
     """
     Fisher's exact test on response-level contingency tables.
     Run for all condition pairs with N >= 2 participants.
-    Note: response-level Fisher's exact is conservative given
-    within-participant correlation; reported as indicative only
-    pending sufficient sample sizes for participant-level tests.
     """
     results = {}
     conditions = sorted(sess["condition"].unique())
@@ -281,15 +316,19 @@ def main() -> None:
     # Write exclusion audit log
     audit_path = OUT_DIR / "experiment2_exclusion_log.txt"
     with open(audit_path, "w") as f:
-        f.write("Experiment 2 — Exclusion Audit Log\n")
+        f.write("Experiment 2 - Exclusion Audit Log\n")
         f.write("=" * 40 + "\n\n")
         f.write(f"Raw rows:                      {log['n_raw']}\n")
-        f.write(f"Duplicate rows removed:        {log['n_duplicate_rows']}\n")
-        f.write(f"  (session [session-id] written twice — UI bug, now fixed)\n\n")
+        f.write(f"Duplicate rows removed:        {log['n_duplicate_rows']}\n\n")
         f.write(f"Pre-fix C session excluded:    {log['n_prefix_rows']} rows\n")
         f.write(f"  (session {PRE_FIX_C_SESSION}: used mistral not llama3)\n\n")
         f.write(f"Zero-diff responses excluded:  {log['n_zerodiff_rows']} rows\n")
         f.write(f"  (cases {sorted(ZERO_DIFF_CASES)}: LR prediction intercept-only)\n\n")
+        f.write(f"Manipulation check excluded:   {log['n_mc_excluded_rows']} rows\n")
+        f.write(f"  (sessions before MC filter:  {log['sessions_before_mc']})\n")
+        f.write(f"  (sessions after MC filter:   {log['sessions_after_mc']})\n")
+        f.write(f"  Condition A: retained regardless (expected answer 'No')\n")
+        f.write(f"  Conditions B/C: excluded if mc_answer != 'Yes'\n\n")
         f.write(f"Clean rows for analysis:       {log['n_clean']}\n")
         f.write(f"Clean sessions:                {log['sessions_clean']}\n")
     print(f"Exclusion log: {audit_path}")
@@ -324,15 +363,13 @@ def main() -> None:
     plot_agreement(sess, cond_s, fig_path)
     print(f"\nPlot saved: {fig_path}")
 
-    # Manipulation check summary
+    # Manipulation check summary (informational)
     if MANIP_PATH.exists():
         manip = pd.read_csv(MANIP_PATH)
         manip = manip.drop_duplicates(subset=["session_id"])
         print("\nManipulation check responses:")
         print(manip[["session_id", "condition", "mc_answer"]].to_string(index=False))
-        correct = {
-            "A": "No", "B": "Yes", "C": "Yes"
-        }
+        correct = {"A": "No", "B": "Yes", "C": "Yes"}
         manip["mc_correct"] = manip.apply(
             lambda r: r["mc_answer"] == correct.get(r["condition"], "?"), axis=1
         )

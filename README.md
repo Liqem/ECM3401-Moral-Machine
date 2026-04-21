@@ -1,7 +1,8 @@
 # A Computational Model of Human Decision Making
 
-**ECM3401 Individual Project — University of Exeter, 2025/26**  
+**ECM3401 Individual Project — University of Exeter, 2025/26**
 Liam Tadhunter · [student-id-removed] · lt611@exeter.ac.uk
+Supervisor: Dr Andrew Howes
 
 ---
 
@@ -9,16 +10,23 @@ Liam Tadhunter · [student-id-removed] · lt611@exeter.ac.uk
 
 A descriptive logistic regression model trained on the
 [Moral Machine dataset](https://www.nature.com/articles/s41586-018-0637-6)
-that predicts aggregate human moral choices in trolley-style dilemmas.
-The model is *descriptive*, not normative: it predicts what crowds of people
-tended to choose, making no claim about what is morally right.
+(40M+ judgements) that predicts aggregate human moral choices in
+trolley-style dilemmas. The model is *descriptive*, not normative: it
+predicts what crowds of people tended to choose, making no claim about
+what is morally right.
 
 The project includes:
 
-- **LR prediction pipeline** — normalisation, featurisation, calibrated inference
-- **Experiment 1** — automated LR vs LLM comparison across 60 structured dilemmas
-- **Experiment 2** — between-subjects behavioural study (three conditions)
-- **Streamlit application** — interactive demonstration and experimental platform
+- **LR prediction pipeline** — normalisation, featurisation, calibrated
+  logistic regression (accuracy 0.717, ECE = 0.002)
+- **Experiment 1** — automated comparison of LR predictions against two
+  locally-hosted LLMs (llama3:instruct, mistral:instruct) across 60
+  structured dilemmas
+- **Experiment 2** — between-subjects behavioural study testing whether
+  exposure to model predictions shifts participant moral choices
+  (three conditions, N = 18 after manipulation check exclusion)
+- **Streamlit application** — interactive demonstration and experimental
+  platform
 
 ---
 
@@ -26,117 +34,209 @@ The project includes:
 
 ```
 .
-├── app.py                      # Streamlit entry point
-├── environment.yml             # Conda environment definition
+├── app.py                          # Streamlit entry point (3 tabs)
+├── environment.yml                 # Conda environment definition
+├── analyse_experiment2.py          # Experiment 2 analysis (with MC filter)
+├── bootstrap_metrics.py            # Bootstrap CIs for model metrics
+├── ablation_study.py               # Ablation: remove occupation features
+├── compare_intercept.py            # Intercept bias comparison
 │
 ├── data/
-│   ├── raw/                    # Original Moral Machine CSVs (not in Git)
-│   └── processed/              # DuckDB-generated Parquet splits
-│       ├── train.parquet
-│       ├── train_small.parquet
-│       ├── val_small.parquet
-│       └── test_small.parquet
+│   └── processed/                  # DuckDB-generated Parquet splits
+│       ├── train.parquet           # Training data (~340k rows)
+│       ├── train_small.parquet     # Smaller training subset
+│       ├── test_small.parquet      # Test split (used for all evaluation)
+│       └── val_small.parquet       # Validation split
 │
 ├── models/
-│   ├── logit.joblib            # Trained CalibratedClassifierCV model
-│   └── feature_names.npy       # Feature order (must match model)
+│   ├── logit.joblib                # Pre-trained CalibratedClassifierCV model
+│   └── feature_names.npy           # Feature order (12 features)
 │
-├── reports/
-│   ├── calibration.png         # Calibration curve (Brier=0.193, ECE=0.002)
-│   ├── coefficients.png        # LR coefficient bar chart
-│   ├── cases_experiment1.json  # 60 structured dilemmas for Experiment 1
-│   ├── experiment1_compare.csv # LR vs LLM results
-│   ├── experiment2_results.csv # Participant responses (auto-created)
-│   └── smoke_case.csv          # Known-output smoke test case
+├── reports/                        # All generated outputs
+│   ├── calibration.png             # Calibration curve
+│   ├── coefficients.png            # LR coefficient bar chart
+│   ├── bootstrap_metrics.csv       # Accuracy/ECE with 95% CIs
+│   ├── bootstrap_distributions.png
+│   ├── ablation_results.csv        # Full vs ablated model comparison
+│   ├── ablation_coefs.png          # Side-by-side coefficient charts
+│   ├── ablation_calibration.png
+│   ├── intercept_comparison.csv    # fit_intercept=True vs False
+│   ├── intercept_calibration.png
+│   ├── intercept_symmetric.png
+│   ├── cases_experiment1.csv       # 60 dilemma texts
+│   ├── cases_experiment1.json      # 60 dilemmas with structured counts
+│   ├── experiment1_compare.csv     # LR vs LLM decisions (60 cases)
+│   ├── smoke_case.csv              # Known-output smoke test fixture
+│   ├── experiment2_results.csv     # Raw participant responses
+│   ├── experiment2_demographics.csv
+│   ├── experiment2_manipulation.csv
+│   ├── experiment2_session_summary.csv
+│   ├── experiment2_condition_summary.csv
+│   ├── experiment2_statistics.json
+│   ├── experiment2_exclusion_log.txt
+│   ├── experiment2_agreement_plot.png
+│   └── pilot/                      # Pre-fix pilot data (excluded from analysis)
 │
 ├── scripts/
-│   ├── build_case_json.py      # Build cases_experiment1.json from source
-│   ├── experiment1_compare.py  # Run LR vs LLM comparison; write CSV
-│   ├── make_counts_json.py     # Helper to generate count dicts
-│   └── smoke_ui_cases.py       # Manual smoke test for the UI pipeline
+│   ├── build_cases_json.py         # Build cases JSON from CSV
+│   ├── experiment1_compare.py      # Run LR vs LLM comparison
+│   ├── make_counts_json.py         # Helper for count dictionaries
+│   └── smoke_ui_cases.py           # Manual smoke test
 │
 ├── src/
 │   ├── app/
-│   │   ├── normalize.py        # Logical consistency constraints
-│   │   ├── featurize.py        # Difference-feature construction
-│   │   ├── predict.py          # End-to-end inference
-│   │   ├── soft_validate.py    # Pre-normalisation warnings
-│   │   ├── llm_parser.py       # Ollama-based dilemma parser
-│   │   └── ui.py               # Streamlit tab renderers
-│   └── eval/
-│       ├── calibration.py      # Calibration curve + ECE
-│       ├── plot_coefficients.py# Coefficient bar chart
-│       └── score_parquet.py    # Accuracy / log-loss / Brier on a split
+│   │   ├── normalize.py            # 4 logical consistency constraints
+│   │   ├── featurize.py            # 12-dimensional difference vector
+│   │   ├── predict.py              # End-to-end inference
+│   │   ├── soft_validate.py        # Pre-normalisation warnings
+│   │   ├── llm_parser.py           # Ollama-based natural language parser
+│   │   └── ui.py                   # Streamlit tab renderers
+│   ├── eval/
+│   │   ├── score_parquet.py        # Accuracy / log-loss / Brier scorer
+│   │   ├── calibration.py          # Calibration curve + ECE
+│   │   └── plot_coefficients.py    # Coefficient bar chart
+│   ├── ingest/
+│   │   ├── moral_machine.py        # Original CSV loader
+│   │   └── moral_machine_duckdb.py # DuckDB streaming loader
+│   └── models/
+│       ├── train_logit.py          # Model training script
+│       ├── make_splits_duckdb.py   # DuckDB data splitting
+│       └── check_splits.py        # Split verification
 │
-└── src/models/                 # Training and data pipeline scripts
-    ├── train_logit.py
-    ├── make_splits_duckdb.py
-    ├── check_splits.py
-    └── infer.py
+└── docs/                           # Supporting documentation
+    ├── ai_prompts_log.md           # AI use log (required by spec)
+    └── logbook.md                  # Weekly project log
 ```
 
 ---
 
-## Quick Start
+## Setup
+
+### 1. Create the conda environment
 
 ```bash
 conda env create -f environment.yml
 conda activate ecm3401
+```
+
+### 2. Data
+
+The raw Moral Machine dataset is not included due to size. The processed
+Parquet splits are included in `data/processed/`, and the pre-trained
+model is in `models/logit.joblib`. All analysis outputs are included in
+`reports/`.
+
+**To regenerate from raw data** (optional):
+
+1. Download the Moral Machine dataset from
+   [osf.io/3hvt2](https://osf.io/3hvt2/) and place the CSV files in
+   `data/raw/`.
+2. Generate Parquet splits:
+   ```bash
+   python -m src.models.make_splits_duckdb
+   ```
+3. Retrain the model (optional):
+   ```bash
+   python -m src.models.train_logit data/processed/train.parquet
+   ```
+
+---
+
+## Running the Application
+
+```bash
 streamlit run app.py
 ```
 
-To re-run evaluations:
+Three-tab interface:
+
+- **Tab 1 — Dilemma Predictor**: select a preset case or paste JSON
+  counts, then view the model's decision, probability, and top feature
+  contributors.
+- **Tab 2 — Experiment 1 Dashboard**: browse the 60-case LR vs LLM
+  comparison with agreement metrics.
+- **Tab 3 — Experiment 2**: the participant study flow (demographics,
+  consent, 10 dilemmas, manipulation check, feedback).
+
+---
+
+## Reproducing Analysis Outputs
+
+Each script is independent and can be run in any order. The pre-trained
+model (`models/logit.joblib`) and Parquet splits must be present.
+
+### Model evaluation
 
 ```bash
-# Model metrics on test split
-python -m src.eval.score_parquet
+python -m src.eval.score_parquet               # Accuracy, log-loss, Brier
+python -m src.eval.calibration                 # calibration.png
+python -m src.eval.plot_coefficients           # coefficients.png
+```
 
-# Regenerate calibration curve
-python -m src.eval.calibration
+### Bootstrap confidence intervals (~2 min)
 
-# Regenerate coefficient plot
-python -m src.eval.plot_coefficients
+```bash
+python bootstrap_metrics.py
+```
 
-# Run Experiment 1 (requires Ollama + llama3:instruct + mistral:instruct)
+### Ablation study (~3 min)
+
+```bash
+python ablation_study.py
+```
+
+### Intercept comparison (~3 min)
+
+```bash
+python compare_intercept.py
+```
+
+### Experiment 1
+
+```bash
 python scripts/experiment1_compare.py
 ```
+
+Requires [Ollama](https://ollama.ai/) with `llama3:instruct` and
+`mistral:instruct` pulled locally. The output
+`reports/experiment1_compare.csv` is included so this step can be skipped.
+
+### Experiment 2 analysis
+
+```bash
+python analyse_experiment2.py
+```
+
+This is the only script that needs re-running when participant data
+changes. It applies four documented exclusions (deduplication, pre-fix
+session, zero-diff cases, manipulation check failures) and produces
+session summaries, condition summaries, Fisher's exact test results,
+an agreement plot, and an exclusion audit log.
 
 ---
 
 ## Model Performance
 
-| Metric                  | Value  |
-|-------------------------|--------|
-| Accuracy                | 0.717  |
-| Majority-class baseline | 0.562  |
-| Log-loss                | 0.572  |
-| Brier score             | 0.193  |
-| ECE                     | 0.002  |
-
----
-
-## Pipeline
-
-```
-Raw counts (JSON)
-      │
-      ▼
-normalize_counts()       ← enforce: humans = children+adults+elderly
-      │                             passengers ≤ humans
-      ▼                             jaywalkers ⊆ pedestrians
-featurize_input()        ← diff_k = swerve_k − stay_k  (12 features)
-      │
-      ▼
-CalibratedClassifierCV   ← logistic regression + isotonic calibration
-      │
-      ▼
-P(swerve), decision, top contributors
-```
+| Metric                  | Value | 95% CI            |
+|-------------------------|-------|--------------------|
+| Accuracy                | 0.717 | [0.715, 0.718]     |
+| Majority-class baseline | 0.633 | ---                |
+| Log-loss                | 0.572 | [0.570, 0.573]     |
+| Brier score             | 0.193 | [0.193, 0.194]     |
+| ECE                     | 0.002 | [0.002, 0.004]     |
 
 ---
 
 ## Ethics
 
-This study was reviewed under Worktribe ID 12550119.
-Participation is voluntary, anonymous, and adult-only.
-No identifying data is collected.
+Approved under Worktribe ID 12550119. Participation is voluntary,
+anonymous, and restricted to adults aged 18+. No identifying data is
+collected. All participant data is stored locally.
+
+---
+
+## AI Use
+
+A log of all AI prompts used during this project is provided in
+`docs/ai_prompts_log.md` in accordance with the University of Exeter's
+policy on responsible use of generative AI.
