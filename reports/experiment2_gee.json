@@ -1,0 +1,27 @@
+{
+  "n_observations": 180,
+  "n_clusters": 18,
+  "family": "Binomial(logit)",
+  "cov_struct": "Exchangeable",
+  "coefficients": {
+    "const": {
+      "coef": 0.916290731874155,
+      "se": 0.3196873472629153,
+      "z": 2.8662089373233304,
+      "p": 0.0041541996946865235
+    },
+    "cond_B": {
+      "coef": -0.2972515234679313,
+      "se": 0.3629307245706707,
+      "z": -0.8190310253273964,
+      "p": 0.41276871261926984
+    },
+    "cond_C": {
+      "coef": -0.3409265869705932,
+      "se": 0.7092763058825662,
+      "z": -0.48066823062187547,
+      "p": 0.6307523138176314
+    }
+  },
+  "report_text": "Section 5.3.3: log-odds contrasts are reported relative to Condition A (control). Negative values indicate lower agreement with the LR prediction than control."
+}

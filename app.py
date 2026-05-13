@@ -1,5 +1,5 @@
 """
-app.py - Streamlit application entry point.
+app.py — Streamlit application entry point.
 
 Renders a three-tab interface:
   Tab 1 - Dilemma Predictor: interactive LR model demonstration.

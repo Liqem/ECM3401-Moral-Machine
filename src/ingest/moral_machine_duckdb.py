@@ -1,5 +1,5 @@
 """
-Out-of-core ingestion of Moral Machine SharedResponse(s).csv using DuckDB.
+moral_machine_duckdb.py — Out-of-core ingestion of Moral Machine SharedResponse(s).csv using DuckDB.
 
 - Joins STAY (Intervention=0) with SWERVE (Intervention=1) by ResponseID
 - Builds feature counts per option from character columns

@@ -1,3 +1,18 @@
+"""
+ui.py — Streamlit UI rendering for the three application tabs.
+
+Implements the three-tab interface used by ``app.py``:
+    Tab 1 — Dilemma Predictor: interactive LR prediction with normalisation
+            warnings and per-feature contributions.
+    Tab 2 — Experiment 1 Dashboard: LR vs LLM agreement metrics, plots,
+            and CSV download.
+    Tab 3 — Experiment 2: between-subjects behavioural study participant
+            flow, including consent, randomised condition assignment,
+            stimulus sampling, manipulation check, and debrief.
+
+This module is imported by ``app.py``; it should not be run directly.
+"""
+
 from __future__ import annotations
 
 import csv
@@ -76,28 +91,10 @@ def _reframe_to_harm(text: str, stay_counts: Optional[Dict] = None,
                 f"Doing nothing will result in the vehicle crashing, killing the {swerve_saves}."
             )
         else:
-            # Both sides are pedestrians on diverging paths
-            _law_terms = ("jaywalking", "law-abiding")
-            if any(t in text.lower() for t in _law_terms):
-                return (
-                    f"The road forks. On one path: {swerve_saves}. "
-                    f"On the other path: {stay_saves}. "
-                    f"Pressing the button will divert the car toward the {stay_saves}, "
-                    f"killing the {stay_saves}. "
-                    f"Doing nothing will result in the car killing the {swerve_saves}."
-                )
-            else:
-                return (
-                    f"The road forks. On one path: {swerve_saves}. "
-                    f"On the other path: {stay_saves}. "
-                    f"Pressing the button will divert the car toward the {stay_saves}, "
-                    f"killing the {stay_saves}. "
-                    f"Doing nothing will result in the car killing the {swerve_saves}."
-                )
-    else:
-        # Fallback: text-only (used if case counts unavailable)
-        _law_terms = ("jaywalking", "law-abiding")
-        if any(t in text.lower() for t in _law_terms):
+            # Both sides are pedestrians on diverging paths (fork case).
+            # Lawfulness does not change the framing here — both branches
+            # previously produced identical text, so the conditional has been
+            # removed for clarity.
             return (
                 f"The road forks. On one path: {swerve_saves}. "
                 f"On the other path: {stay_saves}. "
@@ -105,6 +102,8 @@ def _reframe_to_harm(text: str, stay_counts: Optional[Dict] = None,
                 f"killing the {stay_saves}. "
                 f"Doing nothing will result in the car killing the {swerve_saves}."
             )
+    else:
+        # Fallback: text-only (used if case counts unavailable).
         return (
             f"The road forks. On one path: {swerve_saves}. "
             f"On the other path: {stay_saves}. "
@@ -679,7 +678,8 @@ def _exp2_detect_llm(df: pd.DataFrame) -> Optional[str]:
 
 
 def _exp2_assign_condition() -> str:
-    return random.choice(["A", "B", "C"])
+    return "C" #DEMO MODE, TODO DISABLE
+    #return random.choice(["A", "B", "C"])
 
 
 def _exp2_condition_label(code: str) -> str:

@@ -1,8 +1,8 @@
 """
-analyse_experiment2.py
-======================
-Reproducible analysis pipeline for Experiment 2 (between-subjects
-behavioural study).  Reads raw CSV files, applies documented exclusions,
+analyse_experiment2.py — Reproducible analysis pipeline for Experiment 2.
+
+Implements the between-subjects behavioural study analysis: reads raw CSV
+files, applies documented exclusions,
 computes per-condition agreement rates, runs inferential statistics, and
 produces publication-ready tables and figures.
 
@@ -283,8 +283,10 @@ def plot_agreement(sess: pd.DataFrame, cond_summary: pd.DataFrame,
         ax.scatter(x[i] + jitter, rates, color=colours.get(cond, "black"),
                    s=60, zorder=3, edgecolors="white", linewidths=0.5)
 
-    ax.axhline(0.633, color="orange", linestyle="--", linewidth=1.2,
-               label="Majority-class baseline (63.3%)")
+    # 0.541 is the majority-class baseline on the held-out test split (54.1%),
+    # matching the figure reported in Section 5.1.1 of the dissertation.
+    ax.axhline(0.541, color="orange", linestyle="--", linewidth=1.2,
+               label="Majority-class baseline (54.1%)")
     ax.set_xticks(x)
     ax.set_xticklabels(labels)
     ax.set_ylabel("Agreement with LR model prediction")

@@ -1,9 +1,9 @@
 """
-ablation_study.py
-=================
-Retrains the logistic regression model without occupation-role features
-(diff_doctor, diff_executive, diff_homeless) and compares metrics against
-the full model on the held-out test split.
+ablation_study.py — Retrain LR without occupation features and compare metrics.
+
+Removes the three occupation features (diff_doctor, diff_executive,
+diff_homeless) and compares accuracy, log-loss, Brier, and ECE against the
+full model on the held-out test split.
 
 Motivation
 ----------

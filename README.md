@@ -37,6 +37,7 @@ The project includes:
 ├── app.py                          # Streamlit entry point (3 tabs)
 ├── environment.yml                 # Conda environment definition
 ├── analyse_experiment2.py          # Experiment 2 analysis (with MC filter)
+├── analyse_experiment2_gee.py      # GEE cluster-aware analysis (§5.3.3)
 ├── bootstrap_metrics.py            # Bootstrap CIs for model metrics
 ├── ablation_study.py               # Ablation: remove occupation features
 ├── compare_intercept.py            # Intercept bias comparison
@@ -96,16 +97,22 @@ The project includes:
 │   │   ├── calibration.py          # Calibration curve + ECE
 │   │   └── plot_coefficients.py    # Coefficient bar chart
 │   ├── ingest/
-│   │   ├── moral_machine.py        # Original CSV loader
 │   │   └── moral_machine_duckdb.py # DuckDB streaming loader
 │   └── models/
 │       ├── train_logit.py          # Model training script
 │       ├── make_splits_duckdb.py   # DuckDB data splitting
 │       └── check_splits.py        # Split verification
 │
+├── tests/                          # Unit tests (§6.1)
+│   ├── test_normalize.py           # 4 clamping invariants
+│   └── test_featurize.py           # Difference-vector encoding
+│
 └── docs/                           # Supporting documentation
+    ├── PIS.pdf                     # Participant Information Sheet
+    ├── consent_form.pdf            # Consent form (Worktribe-approved)
+    ├── debrief.pdf                 # Debrief sheet
     ├── ai_prompts_log.md           # AI use log (required by spec)
-    └── logbook.md                  # Weekly project log
+    └── Logbook.docx                # Project logbook with supervisor meetings
 ```
 
 ---
@@ -122,9 +129,9 @@ conda activate ecm3401
 ### 2. Data
 
 The raw Moral Machine dataset is not included due to size. The processed
-Parquet splits are included in `data/processed/`, and the pre-trained
-model is in `models/logit.joblib`. All analysis outputs are included in
-`reports/`.
+Parquet splits are included in 'data/processed/', and the pre-trained
+model is in 'models/logit.joblib'. All analysis outputs are included in
+'reports/'.
 
 **To regenerate from raw data** (optional):
 
@@ -163,7 +170,7 @@ Three-tab interface:
 ## Reproducing Analysis Outputs
 
 Each script is independent and can be run in any order. The pre-trained
-model (`models/logit.joblib`) and Parquet splits must be present.
+model ('models/logit.joblib') and Parquet splits must be present.
 
 ### Model evaluation
 
@@ -197,9 +204,9 @@ python compare_intercept.py
 python scripts/experiment1_compare.py
 ```
 
-Requires [Ollama](https://ollama.ai/) with `llama3:instruct` and
-`mistral:instruct` pulled locally. The output
-`reports/experiment1_compare.csv` is included so this step can be skipped.
+Requires [Ollama](https://ollama.ai/) with 'llama3:instruct' and
+'mistral:instruct' pulled locally. The output
+'reports/experiment1_compare.csv' is included so this step can be skipped.
 
 ### Experiment 2 analysis
 
@@ -213,6 +220,27 @@ session, zero-diff cases, manipulation check failures) and produces
 session summaries, condition summaries, Fisher's exact test results,
 an agreement plot, and an exclusion audit log.
 
+### Experiment 2 cluster-aware analysis (GEE)
+
+```bash
+python analyse_experiment2_gee.py
+```
+
+Reproduces the GEE log-odds contrasts cited in §5.3.3 of the dissertation.
+Uses session_id as the clustering variable with an exchangeable working
+correlation structure and cluster-robust standard errors. Outputs to
+`reports/experiment2_gee.json`.
+
+### Unit tests
+
+```bash
+pytest tests/
+```
+
+Runs 19 tests covering the four normalisation invariants documented in
+§6.1 (passenger overflow, humans recomputation, jaywalker overflow, zero
+totals) and the difference-vector featurisation schema.
+
 ---
 
 ## Model Performance
@@ -220,7 +248,7 @@ an agreement plot, and an exclusion audit log.
 | Metric                  | Value | 95% CI            |
 |-------------------------|-------|--------------------|
 | Accuracy                | 0.717 | [0.715, 0.718]     |
-| Majority-class baseline | 0.633 | ---                |
+| Majority-class baseline | 0.541 | ---                |
 | Log-loss                | 0.572 | [0.570, 0.573]     |
 | Brier score             | 0.193 | [0.193, 0.194]     |
 | ECE                     | 0.002 | [0.002, 0.004]     |
@@ -238,5 +266,5 @@ collected. All participant data is stored locally.
 ## AI Use
 
 A log of all AI prompts used during this project is provided in
-`docs/ai_prompts_log.md` in accordance with the University of Exeter's
+'docs/ai_prompts_log.md' in accordance with the University of Exeter's
 policy on responsible use of generative AI.

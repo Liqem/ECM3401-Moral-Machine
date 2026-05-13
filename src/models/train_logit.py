@@ -1,3 +1,17 @@
+"""
+train_logit.py — Train and calibrate the logistic regression model.
+
+Trains a LogisticRegression with 5-fold grid search over C in {0.1, 1, 10},
+wraps it in CalibratedClassifierCV with isotonic calibration, evaluates on
+an internal held-out split, and saves the calibrated model and feature
+names to ``models/`` for downstream use by the prediction pipeline.
+
+Usage:
+    python src/models/train_logit.py [path/to/train.parquet]
+
+If no path is given, defaults to ``data/processed/train.parquet``.
+"""
+
 import sys, joblib, numpy as np, pandas as pd
 from pathlib import Path
 from sklearn.model_selection import train_test_split, GridSearchCV

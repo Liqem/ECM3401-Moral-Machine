@@ -1,3 +1,22 @@
+"""
+make_splits_duckdb.py — Build downsampled train/val/test splits via DuckDB.
+
+Reads ``data/processed/train.parquet`` (the full ingested Moral Machine
+dataset), assigns each row a uniform random split key, and writes three
+downsampled Parquet files to the same directory:
+
+    train_small.parquet  ~0.8% of all rows  (split key < 0.80)
+    val_small.parquet    ~0.1% of all rows  (0.80 <= split key < 0.90)
+    test_small.parquet   ~0.1% of all rows  (split key >= 0.90)
+
+The downsampling is deliberate: full-size splits are not needed for the
+modelling and evaluation stages, and the smaller files keep loading times
+short on local hardware.
+
+Usage:
+    python src/models/make_splits_duckdb.py
+"""
+
 from pathlib import Path
 import duckdb
 

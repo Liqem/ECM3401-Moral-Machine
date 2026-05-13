@@ -1,8 +1,9 @@
 """
-bootstrap_metrics.py
-====================
-Computes 95% bootstrap confidence intervals for the full model's accuracy,
-Brier score, and ECE on the held-out test split.
+bootstrap_metrics.py — Compute 95% bootstrap CIs for held-out metrics.
+
+Reports accuracy, Brier score, and ECE on the held-out test split together
+with non-parametric 95% confidence intervals computed by resampling the
+test set with replacement.
 
 Reporting point estimates alone (e.g. accuracy = 0.717) is weak — the test
 set is a finite sample and every metric has sampling uncertainty.  Bootstrap

@@ -1,3 +1,14 @@
+"""
+check_splits.py — Sanity-check Parquet split row counts via DuckDB.
+
+Reports row counts for ``train_small``, ``val_small``, and ``test_small``
+in ``data/processed/``. Used after ``make_splits_duckdb.py`` to confirm
+that the splits are non-empty and balanced.
+
+Usage:
+    python src/models/check_splits.py
+"""
+
 from pathlib import Path
 import duckdb
 

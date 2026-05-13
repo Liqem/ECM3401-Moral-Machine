@@ -1,7 +1,7 @@
 Experiment 2 - Exclusion Audit Log
 ========================================
 
-Raw rows:                      230
+Raw rows:                      240
 Duplicate rows removed:        0
 
 Pre-fix C session excluded:    0 rows
@@ -10,8 +10,8 @@ Pre-fix C session excluded:    0 rows
 Zero-diff responses excluded:  0 rows
   (cases ['C11', 'C33', 'C34', 'C53', 'C54']: LR prediction intercept-only)
 
-Manipulation check excluded:   50 rows
-  (sessions before MC filter:  23)
+Manipulation check excluded:   60 rows
+  (sessions before MC filter:  24)
   (sessions after MC filter:   18)
   Condition A: retained regardless (expected answer 'No')
   Conditions B/C: excluded if mc_answer != 'Yes'

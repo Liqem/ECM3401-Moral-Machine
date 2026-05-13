@@ -1,8 +1,8 @@
 """
-compare_intercept.py
-====================
-Compares the full model (fit_intercept=True, default) against a variant
-trained with fit_intercept=False.
+compare_intercept.py — Compare LR with fit_intercept=True vs False.
+
+Trains a no-intercept variant of the LR model and compares it against the
+default (fit_intercept=True) on the held-out test split.
 
 Motivation
 ----------
