@@ -32,6 +32,18 @@ The project includes:
 
 ---
 
+## Screenshots
+
+**Dilemma predictor** (preset case, prediction and normalised counts)
+
+![Dilemma predictor](docs/screenshots/predictor.png)
+
+**Experiment 1 dashboard** (llama3:instruct vs the logistic regression)
+
+![Experiment 1 dashboard](docs/screenshots/experiment1_dashboard.png)
+
+---
+
 ## Repository Structure
 
 ```
@@ -260,11 +272,64 @@ totals) and the difference-vector featurisation schema.
 
 ---
 
+## Key Findings
+
+**1. A simple, interpretable model captures a lot of aggregate moral preference.**
+A calibrated logistic regression on 12 difference features predicts the
+majority choice in Moral Machine dilemmas with 71.7% accuracy (95% CI
+71.5 to 71.8%) against a 54.1% majority-class baseline, and is very well
+calibrated (ECE 0.002).
+
+**2. Occupation features add almost nothing.**
+Removing the three occupation features (9 features left) changes accuracy
+by under 0.1 percentage points (71.6% vs 71.7%), so the model's signal
+comes from the core dilemma attributes rather than the occupation of those involved.
+
+**3. Local LLMs disagree with the model, and with each other.**
+On 60 structured dilemmas, llama3:instruct agreed with the logistic
+regression on 37 of the 56 cases it answered validly, and mistral:instruct
+on 22 of 60.
+
+**4. No detectable effect of showing model advice on participants' choices (small pilot).**
+In a between-subjects study (control vs LR advice vs LLM advice, 18
+participants and 180 responses after exclusions), agreement with the
+model's prediction was 71% for control, 65% for LR advice and 64% for LLM
+advice. A cluster-aware GEE analysis found no significant difference from
+control (LR advice: log-odds -0.30, p = 0.41; LLM advice: -0.34, p = 0.63).
+The study is underpowered, so this is an absence of evidence rather than
+evidence of no effect.
+
+---
+
+---
+
 ## Ethics
 
 Approved under Worktribe ID 12550119. Participation is voluntary,
 anonymous, and restricted to adults aged 18+. No identifying data is
 collected. Raw participant data is stored on University of Exeter systems and is not published here.
+
+---
+
+## What I Learned
+
+- **Calibration matters as much as accuracy.** I evaluated with log-loss,
+  Brier score and expected calibration error, not just accuracy, and
+  checked the effect of the intercept term on calibration.
+- **Keep the LLM out of the decision path.** I used the LLM only as a
+  parser from free text to a fixed schema, and kept the decision in an
+  auditable model. Validation rules (normalisation constraints, covered by
+  unit tests) catch bad parses.
+- **Small studies need careful, honest analysis.** With 18 participants I
+  moved from response-level tests to cluster-aware GEE, documented every
+  exclusion in an audit log, and reported the null result with its limits.
+- **Research ethics shapes engineering.** Working to an approved
+  participant information sheet meant treating raw participant data as
+  something not to publish, and designing the repo around that.
+- **Reproducibility takes work.** Pinned environments, tracked model
+  artefacts, scripted data splits and tests made the results re-runnable.
+
+---
 
 ---
 
