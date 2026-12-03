@@ -25,3 +25,11 @@ data/processed/
 # can run the app without retraining from scratch.
 # Add further large model files below if needed, e.g.:
 # models/*.pkl
+
+# -- Participant data (never publish: see README) --
+reports/experiment2_results.csv
+reports/experiment2_demographics.csv
+reports/experiment2_manipulation.csv
+reports/experiment2_session_summary.csv
+reports/pilot/
+docs/Logbook.docx

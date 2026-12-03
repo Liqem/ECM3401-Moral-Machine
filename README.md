@@ -1,7 +1,9 @@
 # A Computational Model of Human Decision Making
 
-**ECM3401 Individual Project — University of Exeter, 2025/26**
-Liam Tadhunter · [student-id-removed] · lt611@exeter.ac.uk
+![CI](https://github.com/Liqem/ECM3401-Moral-Machine/actions/workflows/ci.yml/badge.svg)
+
+**ECM3401 Individual Project - University of Exeter, 2025/26**
+Liam Tadhunter · University of Exeter, BSc Computer Science
 Supervisor: Dr Andrew Howes
 
 ---
@@ -17,15 +19,15 @@ what is morally right.
 
 The project includes:
 
-- **LR prediction pipeline** — normalisation, featurisation, calibrated
+- **LR prediction pipeline** - normalisation, featurisation, calibrated
   logistic regression (accuracy 0.717, ECE = 0.002)
-- **Experiment 1** — automated comparison of LR predictions against two
+- **Experiment 1** - automated comparison of LR predictions against two
   locally-hosted LLMs (llama3:instruct, mistral:instruct) across 60
   structured dilemmas
-- **Experiment 2** — between-subjects behavioural study testing whether
+- **Experiment 2** - between-subjects behavioural study testing whether
   exposure to model predictions shifts participant moral choices
   (three conditions, N = 18 after manipulation check exclusion)
-- **Streamlit application** — interactive demonstration and experimental
+- **Streamlit application** - interactive demonstration and experimental
   platform
 
 ---
@@ -68,15 +70,10 @@ The project includes:
 │   ├── cases_experiment1.json      # 60 dilemmas with structured counts
 │   ├── experiment1_compare.csv     # LR vs LLM decisions (60 cases)
 │   ├── smoke_case.csv              # Known-output smoke test fixture
-│   ├── experiment2_results.csv     # Raw participant responses
-│   ├── experiment2_demographics.csv
-│   ├── experiment2_manipulation.csv
-│   ├── experiment2_session_summary.csv
 │   ├── experiment2_condition_summary.csv
 │   ├── experiment2_statistics.json
 │   ├── experiment2_exclusion_log.txt
 │   ├── experiment2_agreement_plot.png
-│   └── pilot/                      # Pre-fix pilot data (excluded from analysis)
 │
 ├── scripts/
 │   ├── build_cases_json.py         # Build cases JSON from CSV
@@ -111,8 +108,7 @@ The project includes:
     ├── PIS.pdf                     # Participant Information Sheet
     ├── consent_form.pdf            # Consent form (Worktribe-approved)
     ├── debrief.pdf                 # Debrief sheet
-    ├── ai_prompts_log.md           # AI use log (required by spec)
-    └── Logbook.docx                # Project logbook with supervisor meetings
+    └── ai_prompts_log.md           # AI use log (required by spec)
 ```
 
 ---
@@ -128,10 +124,19 @@ conda activate ecm3401
 
 ### 2. Data
 
-The raw Moral Machine dataset is not included due to size. The processed
-Parquet splits are included in 'data/processed/', and the pre-trained
-model is in 'models/logit.joblib'. All analysis outputs are included in
-'reports/'.
+Neither the raw Moral Machine dataset nor the processed Parquet splits are
+included in this repository (the dataset is not mine to redistribute).
+The pre-trained model is in `models/logit.joblib`, so the app and the
+unit tests run without any data. Model-evaluation scripts need the
+splits, which you can regenerate from the public dataset as below.
+
+**Experiment 2 participant data is not published.** Participants were
+told their responses would be used for academic research and reported in
+anonymised form, so only aggregate outputs are included
+(`reports/experiment2_condition_summary.csv`,
+`experiment2_statistics.json`, `experiment2_gee.json`, the agreement plot
+and the exclusion log). `analyse_experiment2.py` therefore cannot be
+re-run from this repository.
 
 **To regenerate from raw data** (optional):
 
@@ -157,12 +162,12 @@ streamlit run app.py
 
 Three-tab interface:
 
-- **Tab 1 — Dilemma Predictor**: select a preset case or paste JSON
+- **Tab 1 - Dilemma Predictor**: select a preset case or paste JSON
   counts, then view the model's decision, probability, and top feature
   contributors.
-- **Tab 2 — Experiment 1 Dashboard**: browse the 60-case LR vs LLM
+- **Tab 2 - Experiment 1 Dashboard**: browse the 60-case LR vs LLM
   comparison with agreement metrics.
-- **Tab 3 — Experiment 2**: the participant study flow (demographics,
+- **Tab 3 - Experiment 2**: the participant study flow (demographics,
   consent, 10 dilemmas, manipulation check, feedback).
 
 ---
@@ -208,19 +213,19 @@ Requires [Ollama](https://ollama.ai/) with 'llama3:instruct' and
 'mistral:instruct' pulled locally. The output
 'reports/experiment1_compare.csv' is included so this step can be skipped.
 
-### Experiment 2 analysis
+### Experiment 2 analysis (needs the unpublished raw data)
 
 ```bash
 python analyse_experiment2.py
 ```
 
-This is the only script that needs re-running when participant data
-changes. It applies four documented exclusions (deduplication, pre-fix
+This script documents the analysis and needs the raw participant files,
+which are not in this repository. It applies four documented exclusions (deduplication, pre-fix
 session, zero-diff cases, manipulation check failures) and produces
 session summaries, condition summaries, Fisher's exact test results,
 an agreement plot, and an exclusion audit log.
 
-### Experiment 2 cluster-aware analysis (GEE)
+### Experiment 2 cluster-aware analysis (GEE, needs the unpublished raw data)
 
 ```bash
 python analyse_experiment2_gee.py
@@ -259,7 +264,14 @@ totals) and the difference-vector featurisation schema.
 
 Approved under Worktribe ID 12550119. Participation is voluntary,
 anonymous, and restricted to adults aged 18+. No identifying data is
-collected. All participant data is stored locally.
+collected. Raw participant data is stored on University of Exeter systems and is not published here.
+
+---
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). The Moral Machine dataset is covered by its own
+terms (see [osf.io/3hvt2](https://osf.io/3hvt2/)).
 
 ---
 
