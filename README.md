@@ -301,8 +301,6 @@ evidence of no effect.
 
 ---
 
----
-
 ## Ethics
 
 Approved under Worktribe ID 12550119. Participation is voluntary,
@@ -328,8 +326,6 @@ collected. Raw participant data is stored on University of Exeter systems and is
   something not to publish, and designing the repo around that.
 - **Reproducibility takes work.** Pinned environments, tracked model
   artefacts, scripted data splits and tests made the results re-runnable.
-
----
 
 ---
 
