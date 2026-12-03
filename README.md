@@ -4,7 +4,6 @@
 
 **ECM3401 Individual Project - University of Exeter, 2025/26**
 Liam Tadhunter · University of Exeter, BSc Computer Science
-Supervisor: Dr Andrew Howes
 
 ---
 
@@ -331,8 +330,15 @@ collected. Raw participant data is stored on University of Exeter systems and is
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). The Moral Machine dataset is covered by its own
-terms (see [osf.io/3hvt2](https://osf.io/3hvt2/)).
+Code: MIT, see [LICENSE](LICENSE).
+
+Data: the [Moral Machine dataset](https://osf.io/3hvt2/) is released by its authors under
+CC BY 4.0. It is not included in this repository, and the trained model in
+`models/` was derived from it. If you use the data or the model, please cite:
+
+> Awad, E., Dsouza, S., Kim, R., Schulz, J., Henrich, J., Shariff, A., Bonnefon, J.-F., &
+> Rahwan, I. (2018). The Moral Machine experiment. *Nature*, 563(7729), 59-64.
+> https://doi.org/10.1038/s41586-018-0637-6
 
 ---
 
