@@ -1,8 +1,8 @@
 # A Computational Model of Human Decision Making
 
-![CI](https://github.com/Liqem/ECM3401-Moral-Machine/actions/workflows/ci.yml/badge.svg)
+![CI](https://github.com/Liqem/moral-machine-calibrated-model/actions/workflows/ci.yml/badge.svg)
 
-**ECM3401 Individual Project - University of Exeter, 2025/26**
+**Undergraduate dissertation, BSc Computer Science, University of Exeter, 2025/26**
 Liam Tadhunter · University of Exeter, BSc Computer Science
 
 ---
